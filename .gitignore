@@ -23,6 +23,10 @@ stage/
 keybox.xml
 *.keybox
 
+# ---- Python 字节码（tools/ 下的脚本会被本地跑） ----
+__pycache__/
+*.pyc
+
 # ---- 编辑器 / 系统垃圾 ----
 .DS_Store
 __MACOSX/
