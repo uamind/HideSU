@@ -135,7 +135,7 @@ jobs:
             echo "    $(cat dist/SHA256SUMS.txt)"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: hidesu-${{ steps.ver.outputs.version }}
           path: |
