@@ -1,0 +1,8 @@
+[cq-scan 20261127-174027] force-stop + 冷启动 com.chunqiunativecheck
+[cq-scan 20261127-174027] 等待结果页出现（<=30 s）
+[cq-scan 20261127-174027] 等待终态（检测完成标志 System compromised/环境安全/全部通过，<=120 s）
+[cq-scan 20261127-174027] [ok] 终态达成（12s）
+[cq-scan 20261127-174027] 截图 -> docs/assets/t14-cq-20261127-174027.png
+[cq-scan 20261127-174027] 密钥信息页 -> docs/assets/t14-cq-20261127-174027-keys.xml / docs/assets/t14-cq-20261127-174027-keys.png
+{"ts": "20261127-174027", "items": ["USB 调试已开启", "风险应用 org.frknkrc44.hma_oss, xzr.hkf"], "count": 2, "usb_only": false, "state": "compromised"}
+[cq-scan 20261127-174027] 完成（产物在 docs/assets/，判定口径：usb_only=true 即达成隐藏目标）

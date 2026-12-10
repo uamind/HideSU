@@ -1,0 +1,13 @@
+==============================================================
+ HideSU v3.0.1 清机回归  DEV=7b9107fd  ZIP=dist/HideSU-3.0.1-rc.zip  DRY=0  FROM=flash
+ 备份/证据根目录：.backup/regression/20261130-093754
+==============================================================
+[09:37:54] [ok] adb_enabled 写路径自检零匹配（settings get 只读探针除外）
+[09:37:54] === 前置检查 ===
+[09:37:54] [ok] 设备在线且已开机
+[09:37:54] [ok] ADB 只读探针：adb_enabled=1（取证通道固有前提，全程只读）
+[09:37:54] === 阶段 3/5 刷入 dist/HideSU-3.0.1-rc.zip ===
+36026105594673a90a31dd8bf50d0a2d424beb0a70c597bc68e5094247650ce5  dist/HideSU-3.0.1-rc.zip
+dist/HideSU-3.0.1-rc.zip: 1 file pushed, 0 skipped. 392.2 MB/s (181126 bytes in 0.000s)
+    push dist/HideSU-3.0.1-rc.zip -> /data/local/tmp/HideSU-3.0.1-rc.zip
+[09:37:54] [动作] ksud module install

@@ -1,0 +1,19 @@
+===device-ok===
+1
+===hma-dir===
+total 545
+drwx------  3 system system   3452 2026-11-27 14:41 .
+drwxrwx--t 71 system misc     3452 2026-11-27 14:21 ..
+-rw-------  1 system system    483 2026-11-27 14:22 config.json
+-rw-------  1 root   root      450 2026-11-27 14:22 config.json.hidesu-bak
+drwx------  2 system system   3452 2026-11-27 14:22 log
+-r--------  1 system system 517717 2026-11-27 14:22 maps_module_thread.txt
+-rw-------  1 system system  14910 2026-11-27 14:22 preset_cache_v2.json
+-rw-------  1 system system     33 2026-11-27 14:22 status.json
+===config-before===
+{"configVersion":1,"detailLog":false,"errorOnlyLog":false,"maxLogSize":1048576,"forceMountData":false,"disableActivityLaunchProtection":false,"altAppDataIsolation":false,"altVoldAppDataIsolation":false,"skipSystemAppDataIsolation":false,"defaultConfig":null,"ignoredPackagesForPresets":[],"templates":{"黑名单":{"isWhitelist":false,"appList":["xzr.hkf","org.frknkrc44.hma_oss"]},"白名单":{"isWhitelist":true,"appList":[]}},"settingsTemplates":{},"disabledHooks":[],"scope":{}}
+
+===status.json===
+{"workMode":1,"managerUid":10349}
+===hma-proc===
+===app-running===

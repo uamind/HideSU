@@ -1,0 +1,18 @@
+===B7-final-config===
+-rw------- 1 system system 1405 2026-11-27 16:39 /data/misc/hide_my_applist_nfyyfmewzbmaotym/config.json
+-rw------- 1 root   root    450 2026-11-27 14:22 /data/misc/hide_my_applist_nfyyfmewzbmaotym/config.json.hidesu-bak
+{"configVersion":1,"detailLog":false,"errorOnlyLog":false,"maxLogSize":1048576,"forceMountData":false,"disableActivityLaunchProtection":false,"altAppDataIsolation":false,"altVoldAppDataIsolation":false,"skipSystemAppDataIsolation":false,"defaultConfig":null,"ignoredPackagesForPresets":[],"templates":{"黑名单":{"isWhitelist":false,"appList":["xzr.hkf","org.frknkrc44.hma_oss"]},"白名单":{"isWhitelist":true,"appList":[]}},"settingsTemplates":{},"disabledHooks":[],"scope":{"com.zhenxi.hunter":{"useWhitelist":false,"excludeSystemApps":true,"hideInstallationSource":false,"hideSystemInstallationSource":false,"excludeTargetInstallationSource":false,"invertActivityLaunchProtection":false,"excludeVoldIsolation":false,"restrictedZygotePermissions":[],"applyTemplates":["黑名单"],"applyPresets":[],"applySettingTemplates":[],"applySettingsPresets":[],"extraSettings":{"settingsList":[]},"extraAppList":[],"extraOppositeAppList":[]},"com.chunqiunativecheck":{"useWhitelist":false,"excludeSystemApps":true,"hideInstallationSource":false,"hideSystemInstallationSource":false,"excludeTargetInstallationSource":false,"invertActivityLaunchProtection":false,"excludeVoldIsolation":false,"restrictedZygotePermissions":[],"applyTemplates":["黑名单"],"applyPresets":[],"applySettingTemplates":[],"applySettingsPresets":[],"extraSettings":{"settingsList":[]},"extraAppList":[],"extraOppositeAppList":[]}}}
+
+===B7-persist-final===
+完成：注入项持久（黑名单 2 条 / scope 2 条，3s 复查）
+rc=0
+===B7-hma-status===
+HMA 目录   : /data/misc/hide_my_applist_nfyyfmewzbmaotym
+配置大小   : 1405 字节
+黑名单条目 : 2
+检测器作用域: com.zhenxi.hunter,com.chunqiunativecheck 已在 scope（共 2 条）
+JSON 校验  : ok
+---- 目标包 ----
+  [已隐藏] org.frknkrc44.hma_oss
+  [已隐藏] xzr.hkf
+备份       : /data/misc/hide_my_applist_nfyyfmewzbmaotym/config.json.hidesu-bak

@@ -1,0 +1,9 @@
+===pre-snap===
+-rw-r--r-- 1 root root 7513 2026-11-27 14:18 /data/adb/tricky_store/keybox.xml
+57ff10ee68b76aecf7760da9bb3bba621d8509d8196e10a22d89aa8371cbb849  /data/adb/tricky_store/keybox.xml
+===mkdir-config===
+total 6
+drwxrwxrwx  2 root root 3452 2026-11-27 15:31 .
+drwxr-xr-x 10 root root 3452 2026-11-27 15:31 ..
+===snapshot===
+snapshot-done

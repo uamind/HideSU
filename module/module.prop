@@ -1,0 +1,6 @@
+id=hidesu_oneshot
+name=HideSU 一键隐身
+version=v3.0.2
+versionCode=30200
+author=YG
+description=一键接管 KernelSU/Magisk 隐身栈：SUSFS 路径遮蔽 + selharden 加固 + 挂载隔离 + 属性清洗 + 完整性伪装 + HMA 全量作用域注入 + fgetpriority 内核过滤（优先官方模块，内置 8 个 KMI 变体兜底）。自动投递 Zygisk-Next / Zygisk-Assistant / TrickyStore / TEESimulator / PlayIntegrityFork / HMA-OSS，内置 62 项分层自检（8 项固有项单独标注、不计分） + WebUI 控制台。全程只走 ksud soft-reboot（soft-only：不降级整机重启），支持临时 root 会话隐藏。Redmi 2510DRK44C / Android 16 / KMI 6.6.77 实测春秋 4.6.4 异常 4→2（余 2 项为厂商构建误报）。

@@ -1,0 +1,11 @@
+# HideSU keybox sha256 白名单（决策 K / doc19 §4.3 / v3.0.0；PB-02 方案 B 前缀语义）
+# 格式：一行一个 64 位小写 hex sha256（全串匹配），或 1-16 位小写 hex 前缀占位（前缀匹配）；
+#       # 注释行与空行忽略；17-63 位非法长度一律忽略
+# 语义：gate 命中白名单（全串相等或占位前缀命中）才 keybox-ok（并自动搬运预置 keybox）；
+#       未命中 -> partial 并标红「正在使用软件 keybox」；
+#       白名单缺失/为空 -> 一律 partial（宁可误报可疑，不静默放行）；
+#       自带软件 keybox（7513B，sha256 57ff10ee...）在前缀语义下无条目可命中，永远被拒
+# 占位回填：put 真机 keybox 后执行 hidesu keybox adopt —— 实测完整 64 hex 自动替换占位行
+#           （真值仅由设备侧 adopt 写入，不进 dist；占位注释说明保留）
+# 初始值：Pixel 9 真机 keybox sha256 现有记录仅有前缀 64c02ace...（doc19 §4.3）
+64c02ace

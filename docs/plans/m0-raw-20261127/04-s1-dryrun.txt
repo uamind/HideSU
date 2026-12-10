@@ -1,0 +1,5 @@
+-rwxr-xr-x 1 root root 52022 2026-11-27 14:15 /data/adb/modules/hidesu_oneshot/bin/hidesu
+===dry-run-S1===
+usage: hidesu stage [status|--json|run [--from Sx] [--to Sy] [--dry-run]|resume [--auto]|abort]
+===rc===
+rc=0

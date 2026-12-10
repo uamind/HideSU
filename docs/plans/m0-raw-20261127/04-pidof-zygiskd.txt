@@ -1,0 +1,2 @@
+rc_zygiskd=1
+rc_zygiskd64=1

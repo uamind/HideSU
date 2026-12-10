@@ -1,0 +1,5 @@
+total 26
+drwxrwxrwx  2 root root  3452 2026-11-27 15:32 .
+drwxr-xr-x 10 root root  3452 2026-11-27 15:31 ..
+-rw-r--r--  1 root root 13107 2026-11-27 15:31 keybox.xml
+-rw-r--r--  1 root root  1009 2026-11-27 15:16 keybox_whitelist

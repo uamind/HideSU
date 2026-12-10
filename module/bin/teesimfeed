@@ -1,0 +1,486 @@
+#!/system/bin/sh
+###############################################################################
+# HideSU · TEESimulator 配置注入器（v3.0，决策 D/T / doc19 §4.4）
+#
+#   apps     幂等把 TARGETS+已装检测器并入 config.json 每个 profile 的 apps
+#            （去重；.hidesu-bak 首次 + .hidesu-pre 每次，写后 JSON 校验失败
+#            逐字节回滚退非 0 —— 与 hmafeed 同一纪律）
+#   status   人读状态 + 末行单行 JSON：{teesim,profiles,apps_total,covered,missing[],keybox}
+#   revert   还原 config.json.hidesu-bak
+#   list     打印将注入的包名清单（TARGETS + 已装检测器）
+#
+# 背景：TEESim 安装时从 TrickyStore 继承 keybox，但 apps 不会自动加入检测器；
+#       检测器查密钥时 TEESim 不接管 -> 真证书链直出 ->「AOSP 密钥 / TEE 伪造」复发。
+#       调用点：depfetch stage S2 装 TEESim 成功后 + service.sh 常规链 7.5 步。
+#       apps 数组只含包名字符串（无转义/嵌套），扫描与注入按此约定处理。
+#
+# 环境变量（离线/沙箱验证用，真机默认值不变）：
+#   TE_DIR        TEESim 数据目录（默认 /data/adb/teesim）
+#   TE_MODDIR     模块目录回退（默认 /data/adb/modules/hidesu_oneshot）
+#   TE_DETECTORS  检测器兜底清单（pm 不可用或无命中时使用）
+#   TE_KW         检测器关键词正则（默认与 hmafeed apply 关键词表同源，改动须两处同步）
+###############################################################################
+set -u
+
+MODDIR=${0%/*}
+MODDIR=${MODDIR%/bin}
+[ -f "$MODDIR/bin/lib.sh" ] || MODDIR="${TE_MODDIR:-/data/adb/modules/hidesu_oneshot}"
+for _tlib in "$MODDIR/bin/lib.sh" /data/adb/modules/hidesu_oneshot/bin/lib.sh; do
+  [ -f "$_tlib" ] && { . "$_tlib"; break; }
+done
+
+TE_DIR="${TE_DIR:-/data/adb/teesim}"
+TE_CFG="$TE_DIR/config.json"
+BAK=".hidesu-bak"
+PRE=".hidesu-pre"
+TE_DETECTORS="${TE_DETECTORS:-com.chunqiunativecheck com.zhenxi.hunter com.reveny.nativecheck icu.nullptr.applistdetector}"
+# 与 hmafeed apply 关键词表同源（hmafeed hma_targets）—— 改动须两处同步
+TE_KW="${TE_KW:-kernelsu|bakasu|resukisu|sukisu|magisk|apatch|lsposed|edxposed|xposed|vector|shamiko|hide_my_applist|hma_oss|tricky.?store|playintegrity|susfs|zygisk|shizuku|rikka|tailscale|hkf|spoof|inject}"
+
+te_installed() {
+  for _m in teesim teesimulator; do
+    command -v hs_mod_installed >/dev/null 2>&1 && hs_mod_installed "$_m" && return 0
+  done
+  [ -f "$TE_CFG" ] && return 0
+  return 1
+}
+
+te_desc() {
+  for _m in teesim teesimulator; do
+    if command -v hs_mod_installed >/dev/null 2>&1 && hs_mod_installed "$_m"; then
+      _v=""
+      command -v hs_mod_version >/dev/null 2>&1 && _v=$(hs_mod_version "$_m" 2>/dev/null)
+      printf '已安装%s' "${_v:+ $_v}"
+      return 0
+    fi
+  done
+  printf '未安装'
+}
+
+# 要注入的包：TARGETS + pm 关键词匹配（与 hmafeed apply 同源）；pm 不可用或无命中铺静态清单
+te_wanted() {
+  _tg=""
+  command -v hs_targets >/dev/null 2>&1 && _tg=$(hs_targets 2>/dev/null)
+  _det=""
+  _pl=$(pm list packages 2>/dev/null)
+  if printf '%s' "$_pl" | grep -q '^package:'; then
+    _det=$(printf '%s' "$_pl" | sed 's/^package://' | grep -iE "$TE_KW" | tr '\n' ' ')
+  fi
+  [ -z "$_det" ] && _det="$TE_DETECTORS"
+  printf '%s %s' "$_tg" "$_det" | tr ' ' '\n' | sed '/^$/d' | \
+    grep -E '^[A-Za-z0-9._]+$' | awk '!seen[$0]++' | tr '\n' ' ' | sed 's/[[:space:]]*$//'
+}
+
+te_snapshot() { [ -f "$1" ] || return 1; cp -f "$1" "$1$PRE" 2>/dev/null; }
+te_restore_pre() {
+  _f="$1"
+  [ -f "$_f$PRE" ] || return 1
+  cp -f "$_f$PRE" "$_f" 2>/dev/null || return 1
+  return 0
+}
+
+# --------------------------------------------------------------- JSON 校验
+# 与 hmafeed 同款：jq 优先，缺 jq 用内置 awk 全语法校验器（校验失败打印原因）
+
+TE_JSON_AWK='
+function jbad(m) { printf("json: %s (pos %d)\n", m, P) > "/dev/stderr"; exit 1 }
+function chr(k,  off) {
+  if (chars == 1) return CA[k]
+  off = int((k - 1) / CHSZ)
+  if (off != CB) { CB = off; CC = substr(S, off * CHSZ + 1, CHSZ) }
+  return substr(CC, k - off * CHSZ, 1)
+}
+function jws(  c) {
+  while (P <= L) {
+    c = chr(P)
+    if (c == " " || c == "\t" || c == "\n" || c == "\r") P++
+    else return
+  }
+}
+function jstr(  c) {
+  P++
+  while (P <= L) {
+    c = chr(P)
+    if (c == "\\") { P += 2; continue }
+    if (c == "\"") { P++; return }
+    P++
+  }
+  jbad("字符串未闭合")
+}
+function jnum(  c) {
+  if (chr(P) == "-") P++
+  c = chr(P)
+  if (c == "0") P++
+  else if (c ~ /[1-9]/) { while (chr(P) ~ /[0-9]/) P++ }
+  else jbad("数字格式错误")
+  if (chr(P) == ".") {
+    P++
+    if (chr(P) !~ /[0-9]/) jbad("小数格式错误")
+    while (chr(P) ~ /[0-9]/) P++
+  }
+  c = chr(P)
+  if (c == "e" || c == "E") {
+    P++
+    c = chr(P)
+    if (c == "+" || c == "-") P++
+    if (chr(P) !~ /[0-9]/) jbad("指数格式错误")
+    while (chr(P) ~ /[0-9]/) P++
+  }
+}
+function jarr(  c) {
+  P++
+  jws()
+  if (chr(P) == "]") { P++; return }
+  while (1) {
+    jval()
+    jws()
+    c = chr(P)
+    if (c == ",") { P++; continue }
+    if (c == "]") { P++; return }
+    jbad("数组缺少 , 或 ]")
+  }
+}
+function jobj(  c) {
+  P++
+  jws()
+  if (chr(P) == "}") { P++; return }
+  while (1) {
+    jws()
+    if (chr(P) != "\"") jbad("对象缺少键")
+    jstr()
+    jws()
+    if (chr(P) != ":") jbad("缺少冒号")
+    P++
+    jval()
+    jws()
+    c = chr(P)
+    if (c == ",") { P++; continue }
+    if (c == "}") { P++; return }
+    jbad("对象缺少 , 或 }")
+  }
+}
+function jval(  c) {
+  jws()
+  if (P > L) jbad("意外结束")
+  c = chr(P)
+  if (c == "{") return jobj()
+  if (c == "[") return jarr()
+  if (c == "\"") return jstr()
+  if (c == "-" || c ~ /[0-9]/) return jnum()
+  if (substr(S, P, 4) == "true") { P += 4; return }
+  if (substr(S, P, 5) == "false") { P += 5; return }
+  if (substr(S, P, 4) == "null") { P += 4; return }
+  jbad("非法值起始字符")
+}
+{ S = S $0 "\n" }
+END {
+  L = length(S); P = 1
+  if (L == 0) jbad("空文件")
+  if (chars == 1) { NCH = split(S, CA, ""); if (NCH != L) chars = 0 }
+  if (chars == 0) { CHSZ = 256; CB = -1; CC = "" }
+  if (substr(S, 1, 1) == "\357\273\277") P = 2
+  else if (substr(S, 1, 3) == "\357\273\277") P = 4
+  jval()
+  jws()
+  if (P <= L) jbad("末尾多余内容")
+  exit 0
+}
+'
+
+# 探测 awk 是否支持 split(S, A, "") 逐字符切分（gawk / BWK / mawk 支持，部分 toybox 不支持）
+te_awk_chars() {
+  if [ -z "${_TE_AWK_CHARS:-}" ]; then
+    if awk 'BEGIN { if (split("ab", _t, "") == 2) exit 0; exit 1 }' >/dev/null 2>&1; then
+      _TE_AWK_CHARS=1
+    else
+      _TE_AWK_CHARS=0
+    fi
+  fi
+  printf '%s' "$_TE_AWK_CHARS"
+}
+
+te_json_check() {
+  _f="$1"
+  [ -f "$_f" ] || { echo "文件不存在: $_f"; return 1; }
+  if command -v jq >/dev/null 2>&1; then
+    jq empty "$_f" 2>/dev/null && return 0
+    jq empty "$_f" 2>&1 | head -2
+    return 1
+  fi
+  awk -v chars="$(te_awk_chars)" "$TE_JSON_AWK" "$_f" 2>&1 >/dev/null
+}
+
+te_json_ok() { te_json_check "$1" >/dev/null 2>&1; }
+
+# --------------------------------------------------------------- apps 扫描（status / dry-run / 覆盖率）
+# 输出行：P <profiles 数> / K <keybox 来源> / A <序号> <条目 csv> / T <数组数> <总条目> / C <covered> <missing csv>
+TE_SCAN_AWK='
+{ S = S $0 "\n" }
+END {
+  L = length(S)
+  np = 0
+  i = index(S, "\"profiles\"")
+  if (i > 0) {
+    p = i
+    while (p <= L && substr(S, p, 1) != "{") p++
+    if (p <= L) {
+      d = 0; q = 0; e = 0
+      while (p <= L) {
+        c = substr(S, p, 1)
+        if (q) { if (e) e = 0; else if (c == "\\") e = 1; else if (c == "\"") q = 0 }
+        else if (c == "\"") q = 1
+        else if (c == "{") d++
+        else if (c == "}") { d--; if (d == 0) break }
+        else if (c == ":" && d == 1) np++
+        p++
+      }
+    }
+  }
+  printf "P %d\n", np
+  if (match(S, /"keybox"[[:space:]]*:[[:space:]]*"[^"]*"/)) {
+    kv = substr(S, RSTART, RLENGTH)
+    sub(/^"keybox"[[:space:]]*:[[:space:]]*"/, "", kv); sub(/"$/, "", kv)
+    printf "K %s\n", kv
+  }
+  pos = 1; na = 0; total = 0
+  while (1) {
+    rest = substr(S, pos)
+    if (!match(rest, /"apps"[[:space:]]*:[[:space:]]*\[/)) break
+    bstart = RSTART + RLENGTH
+    p = bstart; q = 0; endp = 0; rl = length(rest)
+    while (p <= rl) {
+      c = substr(rest, p, 1)
+      if (q) { if (c == "\"") q = 0 }
+      else if (c == "\"") q = 1
+      else if (c == "]") { endp = p; break }
+      p++
+    }
+    if (endp == 0) { printf("teesim scan: apps 数组未闭合\n") > "/dev/stderr"; exit 1 }
+    body = substr(rest, bstart, endp - bstart)
+    na++
+    cur = ""; itn = 0; split("", it); bl = length(body); q = 0
+    for (k = 1; k <= bl; k++) {
+      c = substr(body, k, 1)
+      if (q) { if (c == "\"") q = 0; cur = cur c }
+      else if (c == "\"") { cur = cur c; q = 1 }
+      else if (c == ",") { itn++; it[itn] = cur; cur = "" }
+      else cur = cur c
+    }
+    if (cur != "") { itn++; it[itn] = cur }
+    names = ""
+    for (k = 1; k <= itn; k++) {
+      v = it[k]
+      gsub(/^[[:space:]]+/, "", v); gsub(/[[:space:]]+$/, "", v)
+      gsub(/^"/, "", v); gsub(/"$/, "", v)
+      if (v ~ /^[A-Za-z0-9._]+$/) { names = names (names == "" ? "" : ",") v; total++ }
+    }
+    NA[na] = names
+    printf "A %d %s\n", na, names
+    pos = pos + endp
+  }
+  printf "T %d %d\n", na, total
+  nd = split(D, dv, " "); cov = 0; miss = ""
+  for (j = 1; j <= nd; j++) {
+    w = dv[j]; if (w == "") continue
+    ok = 1
+    if (na == 0) ok = 0
+    else for (a = 1; a <= na; a++) if (index("," NA[a] ",", "," w ",") == 0) ok = 0
+    if (ok) cov++; else miss = miss (miss == "" ? "" : ",") w
+  }
+  printf "C %d %s\n", cov, miss
+}'
+
+# --------------------------------------------------------------- apps 注入（幂等，无新增不写盘）
+# stdout = 改写后整份 JSON；stderr 末行 TEADD=<新增条数>；结构异常退非 0
+TE_APPS_AWK='
+{ S = S $0 "\n" }
+END {
+  pos = 1; out = ""; addtotal = 0
+  nd = split(D, dv, " ")
+  while (1) {
+    rest = substr(S, pos)
+    if (!match(rest, /"apps"[[:space:]]*:[[:space:]]*\[/)) { out = out rest; break }
+    pre = RSTART; prelen = RLENGTH
+    bstart = pre + prelen
+    p = bstart; q = 0; endp = 0; rl = length(rest)
+    while (p <= rl) {
+      c = substr(rest, p, 1)
+      if (q) { if (c == "\"") q = 0 }
+      else if (c == "\"") q = 1
+      else if (c == "]") { endp = p; break }
+      p++
+    }
+    if (endp == 0) { printf("teesim: apps 数组未闭合\n") > "/dev/stderr"; exit 1 }
+    body = substr(rest, bstart, endp - bstart)
+    cur = ""; itn = 0; split("", it); bl = length(body); q = 0
+    for (k = 1; k <= bl; k++) {
+      c = substr(body, k, 1)
+      if (q) { if (c == "\"") q = 0; cur = cur c }
+      else if (c == "\"") { cur = cur c; q = 1 }
+      else if (c == ",") { itn++; it[itn] = cur; cur = "" }
+      else cur = cur c
+    }
+    if (cur != "") { itn++; it[itn] = cur }
+    split("", have)
+    for (k = 1; k <= itn; k++) {
+      v = it[k]
+      gsub(/^[[:space:]]+/, "", v); gsub(/[[:space:]]+$/, "", v)
+      gsub(/^"/, "", v); gsub(/"$/, "", v)
+      if (v != "") have[v] = 1
+    }
+    add = 0; ins = ""
+    for (k = 1; k <= nd; k++) {
+      w = dv[k]
+      if (w == "" || (w in have)) continue
+      ins = ins (ins == "" ? "" : ", ") "\"" w "\""
+      have[w] = 1; add++; addtotal++
+    }
+    if (add > 0) {
+      bodyt = body
+      gsub(/^[[:space:]]+/, "", bodyt); gsub(/[[:space:]]+$/, "", bodyt)
+      if (bodyt == "") newbody = ins
+      else newbody = bodyt ", " ins
+      out = out substr(rest, 1, bstart - 1) newbody "]"
+    } else {
+      out = out substr(rest, 1, endp)
+    }
+    pos = pos + endp
+  }
+  printf "%s", out
+  printf "TEADD=%d\n", addtotal > "/dev/stderr"
+  exit 0}'
+
+# --------------------------------------------------------------- 命令
+# 修正 TEESim patchLevel 占位符（v3.0.1）：doc19 §4.4 的示例写的是 "YYYY-MM-05" 字面占位，
+# 若照抄进 config.json，TEESim 会拿无效日期签证书 → 春秋「Tampered Attestation Key(26/24)」。
+# 这里在注入 apps 前把 system/vendor/boot 全部替换成设备真实 ro.build.version.security_patch。
+te_fix_patchlevel() {  # CFG
+  _plf="$1"
+  [ -f "$_plf" ] || return 0
+  command -v jq >/dev/null 2>&1 || return 0
+  _sp=$(getprop ro.build.version.security_patch 2>/dev/null)
+  [ -n "$_sp" ] || return 0
+  grep -q 'YYYY-MM' "$_plf" 2>/dev/null || return 0
+  _plt="$_plf.hs-pl.$$"
+  jq --arg d "$_sp" '
+    .profiles |= with_entries(
+      .value.patchLevel = {
+        system: (if (.value.patchLevel.system // "") == "today" then $d else $d end),
+        vendor: $d,
+        boot: $d
+      }
+    )' "$_plf" > "$_plt" 2>/dev/null && mv -f "$_plt" "$_plf" || { rm -f "$_plt" 2>/dev/null; return 0; }
+  echo "  patchLevel 已修正为真实补丁日期 $_sp" >&2
+  return 0
+}
+
+cmd_apps() {  # [--dry-run]
+  _dry=0
+  [ "${1:-}" = "--dry-run" ] && _dry=1
+  if ! te_installed; then echo "skip：TEESim 未安装"; return 0; fi
+  if [ ! -f "$TE_CFG" ]; then echo "skip：config.json 不存在（TEESim 未初始化）"; return 0; fi
+  if ! te_json_ok "$TE_CFG"; then
+    echo "失败：config.json JSON 校验不通过（$(te_json_check "$TE_CFG" 2>/dev/null | head -1)），拒绝注入"
+    return 1
+  fi
+  _want=$(te_wanted)
+  if [ -z "$_want" ]; then echo "skip：无可注入的包（检查 TARGETS 配置 / 检测器状态）"; return 0; fi
+  if [ "$_dry" = "1" ]; then
+    echo "---- 预演（不改写任何文件）----"
+    echo "注入清单: $_want"
+    te_scan "$_want" | grep '^A ' | sed 's/^/  /'
+    _cov=$(te_scan "$_want" | awk '$1=="C"{print $2}')
+    _mis=$(te_scan "$_want" | awk '$1=="C"{print $3}')
+    echo "覆盖: ${_cov:-0}（缺失: ${_mis:-无}）"
+    return 0
+  fi
+  [ -f "$TE_CFG$BAK" ] || { cp -f "$TE_CFG" "$TE_CFG$BAK" 2>/dev/null || { echo "失败：.hidesu-bak 备份创建失败，中止"; return 1; }; }
+  te_snapshot "$TE_CFG" || { echo "失败：.hidesu-pre 快照失败，中止"; return 1; }
+  # v3.0.1：顺手修正 patchLevel 占位符（否则春秋报 26/24）
+  te_fix_patchlevel "$TE_CFG" 2>/dev/null
+  _errf="${TMPDIR:-/tmp}/teapps.$$"
+  _new=$(awk -v D="$_want" "$TE_APPS_AWK" "$TE_CFG" 2> "$_errf")
+  _arc=$?
+  _teadd=$(grep -oE 'TEADD=[0-9]+' "$_errf" 2>/dev/null | head -1 | cut -d= -f2)
+  _teadd="${_teadd:-0}"
+  rm -f "$_errf" 2>/dev/null
+  if [ "$_arc" != "0" ]; then
+    te_restore_pre "$TE_CFG" && rm -f "$TE_CFG$PRE" 2>/dev/null
+    echo "失败：apps 结构解析异常，已回滚"
+    return 1
+  fi
+  if [ "$_teadd" = "0" ]; then
+    rm -f "$TE_CFG$PRE" 2>/dev/null
+    echo "已是最新：TARGETS/检测器 apps 已覆盖（无新增，原文件未改写）"
+    return 0
+  fi
+  printf '%s' "$_new" > "$TE_CFG" 2>/dev/null || {
+    te_restore_pre "$TE_CFG" && rm -f "$TE_CFG$PRE" 2>/dev/null
+    echo "失败：写入失败，已逐字节回滚"
+    return 1
+  }
+  if ! te_json_ok "$TE_CFG"; then
+    if te_restore_pre "$TE_CFG"; then
+      rm -f "$TE_CFG$PRE" 2>/dev/null
+      echo "失败：JSON 校验未通过，已逐字节回滚到写入前快照，apps 未改动"
+    else
+      echo "失败：JSON 校验未通过且回滚失败，快照保留在 $TE_CFG$PRE"
+    fi
+    return 1
+  fi
+  rm -f "$TE_CFG$PRE" 2>/dev/null
+  echo "完成：apps 注入 $_teadd 条（config.json 现 $(wc -c < "$TE_CFG" 2>/dev/null | tr -d ' ') 字节）"
+  return 0
+}
+
+te_scan() { awk -v D="$1" "$TE_SCAN_AWK" "$TE_CFG" 2>/dev/null; }
+
+cmd_status() {
+  _inst=0; te_installed && _inst=1
+  echo "TEESim     : $(te_desc)"
+  echo "配置       : $TE_CFG"
+  _np=0; _na=0; _total=0; _cov=0; _mis=""; _kb=""
+  if [ ! -f "$TE_CFG" ]; then
+    echo "JSON 校验  : （配置不存在；TEESim 安装脚本生成后 apps/status 可用）"
+  elif te_json_ok "$TE_CFG"; then
+    _scan=$(te_scan "$(te_wanted)")
+    _np=$(printf '%s\n' "$_scan" | awk '$1=="P"{print $2}')
+    _na=$(printf '%s\n' "$_scan" | awk '$1=="T"{print $2}')
+    _total=$(printf '%s\n' "$_scan" | awk '$1=="T"{print $3}')
+    _cov=$(printf '%s\n' "$_scan" | awk '$1=="C"{print $2}')
+    _mis=$(printf '%s\n' "$_scan" | awk '$1=="C"{print $3}')
+    _kb=$(printf '%s\n' "$_scan" | awk '$1=="K"{print $2}' | head -1)
+    echo "profiles   : ${_np:-0}（apps 数组 ${_na:-0} 个，合计 ${_total:-0} 条）"
+    printf '%s\n' "$_scan" | awk '$1=="A" { nm=$0; sub(/^A [0-9]+ ?/, "", nm); printf "  profile#%s apps: %s\n", $2, (nm=="" ? "（空）" : nm) }'
+    echo "覆盖       : ${_cov:-0}（缺失: ${_mis:-无}）"
+    echo "keybox 来源: ${_kb:-（未记录）}"
+    echo "JSON 校验  : ok"
+  else
+    echo "JSON 校验  : FAIL（$(te_json_check "$TE_CFG" 2>/dev/null | head -1)）"
+  fi
+  echo "---- 注入清单（TARGETS+检测器） ----"
+  te_wanted | sed 's/^/  /'
+  echo   # F-1（verifier 退回）：te_wanted 无尾换行，必须补行结束符，否则 JSON 与清单粘行
+  [ -f "$TE_CFG$BAK" ] && echo "备份       : $TE_CFG$BAK"
+  _misj=""
+  [ -n "$_mis" ] && _misj=$(printf '%s' "$_mis" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's/,/","/g')
+  [ -n "$_misj" ] && _misj="\"$_misj\""	# F-1 配套：首尾补引号，否则 missing 非空时 JSON 非法
+  printf '{"teesim":%s,"profiles":%s,"apps_total":%s,"covered":%s,"missing":[%s],"keybox":"%s"}\n' \
+    "$_inst" "${_np:-0}" "${_total:-0}" "${_cov:-0}" "$_misj" "$(hs_json_safe "${_kb:-}")"
+  return 0
+}
+
+cmd_revert() {
+  [ -f "$TE_CFG$BAK" ] || { echo "没有备份可还原（$TE_CFG${BAK}）"; return 1; }
+  cp -f "$TE_CFG$BAK" "$TE_CFG" 2>/dev/null || { echo "还原失败：无法复制 $TE_CFG$BAK"; return 1; }
+  echo "已还原：config.json（$(wc -c < "$TE_CFG" 2>/dev/null | tr -d ' ') 字节）"
+  return 0
+}
+
+case "${1:-status}" in
+  apps)   shift; cmd_apps "${1:-}" ;;
+  status) cmd_status ;;
+  revert) cmd_revert ;;
+  list)   te_wanted ;;
+  *) echo "用法: teesimfeed {apps [--dry-run]|status|revert|list}"; exit 1 ;;
+esac

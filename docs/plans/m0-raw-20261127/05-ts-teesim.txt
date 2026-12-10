@@ -1,0 +1,62 @@
+===ts-status===
+TrickyStore : 已安装 v1.4.1 (245-72b2e84-release)（启用）
+target.txt  : 7 行
+  com.android.vending
+  com.chunqiunativecheck
+  com.google.android.gms
+  com.zhenxi.hunter
+  icu.nullptr.nativetest
+  io.github.vvb2060.keyattestation
+  io.github.vvb2060.mahoshojo
+keybox      : 存在（sha256=57ff10ee68b76aecf7760da9bb3bba621d8509d8196e10a22d89aa8371cbb849）⚠ 正在使用软件 keybox（未命中白名单/白名单为空）
+keybox 预置 : /data/adb/hidesu/config/keybox.xml（未放）
+keybox 白名单: /data/adb/hidesu/config/keybox_whitelist（有效条目 0）
+TEESim      : 已安装 v4.0 (76-06f9f2e-release)
+S2 标记     : PARTIAL（软件 keybox（未命中 sha256 白名单））
+备份        : /data/adb/tricky_store/target.txt.hidesu-bak
+
+===hma-status===
+HMA 目录   : /data/misc/hide_my_applist_nfyyfmewzbmaotym
+配置大小   : 483 字节
+黑名单条目 : 2
+检测器作用域: 未发现（scope 为空，执行 hmafeed scope 注入）
+JSON 校验  : ok
+---- 目标包 ----
+  [已隐藏] org.frknkrc44.hma_oss
+  [已隐藏] xzr.hkf
+备份       : /data/misc/hide_my_applist_nfyyfmewzbmaotym/config.json.hidesu-bak
+
+===teesimfeed-status===
+TEESim     : 已安装 v4.0 (76-06f9f2e-release)
+配置       : /data/adb/teesim/config.json
+profiles   : 1（apps 数组 1 个，合计 3 条）
+  profile#1 apps: com.google.android.gms,com.android.vending,io.github.vvb2060.keyattestation
+覆盖       : 0（缺失: com.chunqiunativecheck,org.frknkrc44.hma_oss,xzr.hkf）
+keybox 来源: keybox.xml
+JSON 校验  : ok
+---- 注入清单（TARGETS+检测器） ----
+  com.chunqiunativecheck org.frknkrc44.hma_oss xzr.hkf
+{"teesim":1,"profiles":1,"apps_total":3,"covered":0,"missing":["com.chunqiunativecheck","org.frknkrc44.hma_oss","xzr.hkf"],"keybox":"keybox.xml"}
+
+===ts-dir===
+total 37
+drwxr-xr-x  3 root root 3452 2026-11-27 14:22 .
+drwx------ 13 root root 3452 2026-11-27 14:28 ..
+drwxrwxrwx  2 root root 3452 2026-11-27 14:22 key_db
+-rw-r--r--  1 root root 7513 2026-11-27 14:18 keybox.xml
+-rw-r--r--  1 root root 7513 2026-11-27 14:21 keybox.xml.hidesu-bak
+-rw-r--r--  1 root root  168 2026-11-27 14:41 target.txt
+-rw-r--r--  1 root root  127 2026-11-27 14:21 target.txt.hidesu-bak
+-rw-rw-rw-  1 root root   15 2026-11-27 14:22 tee_status
+===keybox.xml===
+（已脱敏：设备侧 TrickyStore 自带的软件 keybox 内容不在此保留。
+  7513 B，sha256 57ff10ee68b76aecf7760da9bb3bba621d8509d8196e10a22d89aa8371cbb849，
+  即 keybox_whitelist 注释里的「自带软件 keybox」，前缀语义下永不命中 → S2 判 partial。）
+===target.txt===
+com.android.vending
+com.chunqiunativecheck
+com.google.android.gms
+com.zhenxi.hunter
+icu.nullptr.nativetest
+io.github.vvb2060.keyattestation
+io.github.vvb2060.mahoshojo

@@ -1,0 +1,12 @@
+===mksh-direct===
+a
+b
+c
+===busybox-ash===
+{a,b,c}
+===busybox-version===
+BusyBox v1.36.1.1 topjohnwu (2024-10-06 01:38:43 PDT) multi-call binary.
+===sh-links===
+-rwxr-xr-x 1 root shell 318592 2009-01-01 08:00 /system/bin/sh
+===ksud-shell===
+/data/adb/ksu/bin/ksud: symbolic link to /data/adb/ksud

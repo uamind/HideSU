@@ -1,0 +1,31 @@
+# HideSU —— 版本库忽略清单
+# 只提交源码 / 文档 / 预览图；设备缓存、探测证据、备份与构建产物一律不入库。
+
+# ---- 构建产物（dist 里的 zip 走 GitHub Releases，不入库） ----
+dist/
+*.zip
+!preview/*.zip
+tools/hsu_probe/obj/
+tools/hsu_probe/libs/
+tools/hsu_probe/staging/
+tools/hsu_probe/out/
+tools/hsu_probe/dist/
+tools/pkgfilter/build/
+tools/pkgfilter/dist/
+
+# ---- 本地运行/探测/备份（含设备真值 keybox.xml，绝不外发） ----
+.cache/
+.probe/
+.backup/
+.revef/
+stage/
+.agent-teams/
+keybox.xml
+*.keybox
+
+# ---- 编辑器 / 系统垃圾 ----
+.DS_Store
+__MACOSX/
+*.swp
+*~
+*.bak

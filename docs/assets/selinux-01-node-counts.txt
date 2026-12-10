@@ -1,0 +1,48 @@
+## selinuxfs node open counts (25s global trace, kprobe do_filp_open)
+ 509439 p="/sys/fs/selinux/status"
+    173 p="/sys/fs/selinux/class/process/index"
+    160 p="/sys/fs/selinux/class/process/perms/getattr"
+     95 p="/sys/fs/selinux/context"
+     81 p="/sys/fs/selinux/access"
+     18 p="/sys/fs/selinux/class/file/index"
+     12 p="/sys/fs/selinux/class/file/perms/read"
+     12 p="/sys/fs/selinux/class/dir/perms/search"
+     12 p="/sys/fs/selinux/class/dir/index"
+      6 p="/sys/fs/selinux/class/process/perms/dyntransition"
+      6 p="/sys/fs/selinux/class/binder/perms/call"
+      6 p="/sys/fs/selinux/class/binder/index"
+      4 p="/sys/fs/selinux/class/unix_stream_socket/perms/connectto"
+      4 p="/sys/fs/selinux/class/unix_stream_socket/index"
+      2 p="/sys/fs/selinux/class/process/perms/transition"
+      2 p="/sys/fs/selinux/class/process/perms/fork"
+      2 p="/sys/fs/selinux/class/process/perms/execmem"
+      2 p="/sys/fs/selinux/class/filesystem/perms/associate"
+      2 p="/sys/fs/selinux/class/filesystem/index"
+      2 p="/sys/fs/selinux/class/file/perms/write"
+      2 p="/sys/fs/selinux/class/file/perms/execute_no_trans"
+      2 p="/sys/fs/selinux/class/file/perms/execute"
+      2 p="/sys/fs/selinux/class/fifo_file/perms/open"
+      2 p="/sys/fs/selinux/class/fifo_file/index"
+      1 p="/sys/fs/selinux/policy"
+      1 p="/sys/fs/selinux/avc/cache_stats"
+
+## who opened each node
+### /context
+     87 ivecheck_zygote-16037
+      1 untProbeService-16430
+      1 untProbeService-16232
+      1 oteProbeService-16311
+      1 oteProbeService-16222
+      1 nqiunativecheck-15702
+### /access
+     72 ivecheck_zygote-16037
+      9 servicemanager-487
+### /status
+  18777 cq-status-work-16087
+  17661 cq-status-work-16091
+  16495 cq-status-work-16095
+  16485 cq-status-work-16080
+  16444 cq-status-work-16100
+  16444 cq-status-work-16077
+### /policy
+      1 probe-leaf-2-15758

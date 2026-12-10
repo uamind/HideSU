@@ -1,0 +1,111 @@
+==============================================================
+ HideSU v3.0.1 清机回归  DEV=7b9107fd  ZIP=dist/HideSU-3.0.1-rc.zip  DRY=0  FROM=verify
+ 备份/证据根目录：.backup/regression/20261130-101552
+==============================================================
+[10:15:52] [ok] adb_enabled 写路径自检零匹配（settings get 只读探针除外）
+[10:15:52] === 前置检查 ===
+[10:15:52] [ok] 设备在线且已开机
+[10:15:52] [ok] ADB 只读探针：adb_enabled=1（取证通道固有前提，全程只读）
+[10:15:52] === 阶段 5/5 验收（计划书 §5） ===
+PASS   V1  流水线终态  期望=STAGE=DONE  证据=verify-stage.txt
+PASS   V2  重启次数（全自动，含补偿重启#3）  期望=<=3 且无循环  证据=state REBOOT_COUNT=3
+PASS   V3  K 门禁（PB-02）  期望=keybox-ok  证据=ts gate=keybox-ok
+PASS   V4  ts keybox（PB-02/PB-04）  期望=真 keybox 白名单命中  证据=verify-ts-status.txt
+FAIL   V5  teesimfeed 覆盖检测器（PB-04）  期望=春秋不在 missing  证据=春秋在 missing 列表或覆盖 0
+FAIL   V6a  HMA config 骨架键集（PB-03）  期望=configVersion/templates/scope 在位  证据=键集缺失
+PASS   V6b  HMA 黑名单含管理器（PB-03）  期望=org.frknkrc44.hma_oss 入黑名单  证据=verify-hma-config.json
+PASS   V6c  HMA scope 含检测器（PB-03）  期望=scope 非空  证据=verify-hma-config.json
+PASS   V7  HMA config 权限（PB-03）  期望=system:system 0600  证据=-rw------- system:system
+PASS   V8  selfcheck 评分（USB 项剔除口径）  期望=>=90  证据=score=93
+PASS   V9  USB 调试未被关闭（只读探针）  期望=adb_enabled=1  证据=settings get 探针
+MANUAL V10  春秋异常项（t8 新口径 11-30）：①无风险应用类异常 ②无 AOSP/TEE/USB 项 ③允许「隐藏应用列表已生效」1 项（已知项）  （人工目视：春秋复扫后回填）
+HideSU v3.0.1 清机回归验收表（2026-11-30-10:15:59）
+PASS=9 FAIL=2 MANUAL=1
+[10:15:59] [ABORT] 验收存在 FAIL 项，按纪律停止并回报
+--------- 设备现场快照 ---------
+== 2026-11-30-10:15:59 ==
+== modules ==
+hidesu_oneshot
+hma_oss_zygisk
+hybrid_mount
+pathmask
+playintegrityfix
+teesim
+tricky_store
+zygisk-assistant
+zygisksu
+== stage ==
+KMI=android15-6.6
+REBOOT_ATTEMPTS_S1=1
+ZYGISK_GATE=open
+FAILED_AT=
+FAILED_REASON=
+REBOOT_ATTEMPTS_S2=1
+REBOOT_STEPS=soft
+LAST_RESUME_FROM=S2
+LAST_RESUME_RESULT=partial
+LAST_RESUME_TO=S2
+LAST_RESUME_TS=1796004345
+LAST_RESUME_AT=2026-11-30 10:05:45
+S2_KEYBOX=ok
+S2_PARTIAL=0
+S2_PARTIAL_REASON=
+PIPELINE_TO=S5
+PENDING_PROOF_REBOOT=0
+PROOF_REBOOT_AT=1796004543
+PENDING_REBOOT=1
+PENDING_STAGE=S4
+PENDING_BOOT=3cea196f-5e11-4fb0-920a-b669dcf59774|1796004277.3391
+REBOOT_ATTEMPTS_S4=1
+REBOOT_LAST_STAGE=S4
+REBOOT_LAST_RANK=3
+REBOOT_COUNT=3
+MISSING=
+REBOOT_MODE=soft
+FG_STATE=loaded
+SCORE=93
+STAGE_STATUS=done
+STAGE=DONE
+LAST_TS=1796004561
+PIPELINE_ON=0
+SERVICE_GEN=1796004723.3411
+FAST_BOOT_COUNT=0
+BOOT_LAST_TS=1796004731
+BOOT_LAST_RANK=7
+== stage_last ==
+{"ok":true,"stage":"S5","status":"done","dry_run":false,"next":"DONE","failed":"","skipped":"","missing":[],"steps":[{"name":"apply","status":"ok","detail":"OK deps=on (9/9) susfs=on mount=on props=on apps=on integrity=on"},{"name":"check","status":"ok","detail":"评分 93/100（root 视角，最终裁决以检测器实测为准）"}],"state":{"stage":"S5","next":"DONE","pending_reboot":1,"pending_stage":"S4","failed_at":"","zygisk_gate":"open","kmi":"android15-6.6","score":"93","s2_partial":0,"s2_keybox":"ok"},"ts":1796004560}
+== uptime/boot_id ==
+ 10:15:59 up 4 min,  0 users,  load average: 15.71, 9.04, 3.77
+5462232e-9342-4c99-af72-1e271672159a
+== hidesu.log tail ==
+2026-11-30 10:09:05 [info] post-fs-data: 启动
+2026-11-30 10:09:05 [info]   [dmesg] fgetpriority: init: ok
+2026-11-30 10:09:05 [info] post-fs-data: 属性层已写入
+2026-11-30 10:09:05 [info]   [persist] service.sh 每次开机重载
+2026-11-30 10:09:06 [info] selharden: sus_path 新增=0 已存在=11 跳过=7 失败=0 不支持=1 覆盖=11/11 bootconfig=ok open_redirect=off verdict=on
+2026-11-30 10:09:06 [info] post-fs-data: selharden 已提前下发
+2026-11-30 10:09:06 [info] ===== stage S4 结束: done (next=S5) =====
+2026-11-30 10:09:06 [info] ===== stage S5 开始 (dry_run=0) =====
+2026-11-30 10:09:06 [info] ===== HideSU apply 开始 =====
+2026-11-30 10:09:06 [info] 跳过可选组件: LSPosed (Zygisk)（会注册 lsposed_file 类型，实测触发异常模块项）
+2026-11-30 10:09:06 [info] service: 等待开机完成
+2026-11-30 10:09:07 [info] SUSFS 层: 已遮蔽 6 条路径
+2026-11-30 10:09:09 [info] selharden: sus_path 新增=0 已存在=11 跳过=7 失败=0 不支持=1 覆盖=11/11 bootconfig=ok open_redirect=off verdict=on
+2026-11-30 10:09:09 [info] 挂载层: Zygisk-Assistant 已启用（denylist 强制卸载）
+2026-11-30 10:09:09 [info] 挂载层: Zygisk-Next 已就绪
+2026-11-30 10:09:09 [info] 属性层: 成功 10 项 / 失败 0 项
+2026-11-30 10:09:09 [info] 完整性层: TrickyStore target.txt 已写入目标: com.chunqiunativecheck
+2026-11-30 10:09:09 [info] 应用层: HMA 已安装，模板已生成: /data/adb/hidesu/templates/hma-whitelist.txt
+2026-11-30 10:09:09 [info] 完整性层: PlayIntegrityFork 已安装
+2026-11-30 10:09:10 [info] ===== apply 完成 =====
+2026-11-30 10:09:10 [info]   [apply] OK deps=on (9/9) susfs=on mount=on props=on apps=on integrity=on
+2026-11-30 10:09:18 [info] service: boot_completed (等待 60s)
+2026-11-30 10:09:19 [info]   [check] 评分 93/100（root 视角，最终裁决以检测器实测为准）
+2026-11-30 10:09:20 [info] ===== stage S5 结束: done (next=DONE) =====
+1970-03-23 07:03:23 [info] post-fs-data: 启动
+1970-03-23 07:03:23 [info] post-fs-data: 属性层已写入
+1970-03-23 07:03:24 [info] selharden: sus_path 新增=0 已存在=11 跳过=7 失败=0 不支持=1 覆盖=11/11 bootconfig=ok open_redirect=off verdict=on
+1970-03-23 07:03:24 [info] post-fs-data: selharden 已提前下发
+2026-11-30 10:12:03 [info] service: 等待开机完成
+2026-11-30 10:12:11 [info] service: boot_completed (等待 40s)
+== stage.log tail ==

@@ -1,0 +1,45 @@
+===dry-run-S1===
+阶段流水线: S1 -> S1 (dry_run=1, B1 全自动重启)
+---- 执行 S1 ----
+2026-11-27 15:04:56 [info] ===== stage S1 开始 (dry_run=1) =====
+2026-11-27 15:04:56 [info]   [verify] Zygisk 已注入（live）
+2026-11-27 15:04:56 [info] ===== stage S1 结束: done (next=S2) =====
+{"ok":true,"stage":"S1","status":"done","dry_run":true,"next":"S2","failed":"","skipped":"","steps":[{"name":"verify","status":"ok","detail":"Zygisk 已注入（live）"}],"state":{"stage":"DONE","next":"DONE","pending_reboot":0,"pending_stage":"","failed_at":"","zygisk_gate":"open","kmi":"android15-6.6","score":"72","s2_partial":1,"s2_keybox":"partial"},"ts":1795763096}
+   => S1 done
+阶段流水线结束: 当前 DONE / 下一阶段 DONE / 重启已用 2/5
+
+===znctl===
+version_local:1.5.3-880-22a1bf5-release
+abi:arm64-v8a (primary), armeabi-v7a (tango)
+uname:6.6.77-android15-Wild aarch64
+android_sdk:36
+version:1.5.3-880-22a1bf5-release
+zygote_states:1
+zygote_state_0:1,0,4810,zygote,3,0
+inject_state:1
+root_status:✅KernelSU (33553)
+denylist_policy:0
+enforce_denylist:0
+memory_type:0
+linker:1
+hook_mode:255
+root_impl:3
+root_ver:33553
+modules64:3,playintegrityfix,hma_oss_zygisk,zygisk-assistant
+modules32:3,playintegrityfix,hma_oss_zygisk,zygisk-assistant
+modules_with_issue:1,zygisk-assistant=1
+===ps-zn===
+system        2205     1   10963708   4272 futex_wait_queue    0 S time_daemon
+system        2350     1   10972656   5252 futex_wait_queue    0 S hlosminkdaemon
+root          3118     1   10797844   3636 futex_wait_queue    0 S qadaemon
+radio         3177     1   11409128  11752 binder_thread_read  0 S imsdaemon
+system        3242     1   10981592   6512 do_sys_poll         0 S cnss-daemon
+system        3277     1   11176064   9152 binder_thread_read  0 S mfp-daemon
+gps           3313  3247   11175392  14372 __skb_wait_for_more_packets 0 S xtra-daemon
+root          4695     1   10878168   2964 do_sys_poll         0 S zn-daemon
+root          5171     1   10838660   5172 do_sys_poll         0 S zn-nsdaemon-zygote
+radio         5245     1   11044768   7712 binder_thread_read  0 S ims-dataservice-daemon
+radio         5246     1   11209328  10032 binder_thread_read  0 S ims_rtp_daemon
+root          5683     1   10839360   4788 do_sys_poll         0 S zn-zygisk-companion64 zygisk-assistant
+system        8232  4810   15770004 152856 do_epoll_wait       0 S com.miui.daemon
+root          9875     1   10807676   5316 do_sys_poll         0 S zn-zygisk-companion64 playintegrityfix

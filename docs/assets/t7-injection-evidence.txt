@@ -1,0 +1,41 @@
+# t7 · 用户态注入面证据（2026-11-26 12:17-12:26）
+
+## 1. app_zygote 进程身份
+helper=15872 ctx=u:r:app_zygote:s0:c512,c768 ppid=1085
+helper_parent_cmd=zygote64  helper_parent_ctx=u:r:zygote:s0
+main=18152 ctx=u:r:untrusted_app_34:s0:c105,c257,c512,c768 ppid=1085
+结论：com.chunqiunativecheck_zygote 是 zygote64 的普通 fork（不是独立二进制/不是 app_zygote 的子进程），
+      因 android:useAppZygote 而被 seapp_contexts 指派为 app_zygote 域。
+
+## 2. Zygisk Next 载荷在 zygote 与各 app 进程中的映射（匿名可执行段计数）
+zygote64(1085)             count=4  2c1047b000 2c105a4000 2c105cf000 2c1109b000
+media provider(3545)       count=3  2c105cf000 2c1109b000 727f053000   <- LSPosed 作用域内
+org.lsposed.manager(19459) count=3  2c105cf000 2c1109b000 727f062000   <- LSPosed 自身
+com.android.settings(2980)  count=0
+com.google.android.gms(3196)count=0
+com.chunqiunativecheck(18152) count=0   <- 目标主进程（无作用域模块）
+com.chunqiunativecheck_zygote  count=0   <- 目标 app_zygote 进程（无作用域模块）
+
+解读：zygote 在固定地址映射了 zygisk 载荷；所有 zygote 子进程会继承这 4 段。
+      作用域内的进程保留（并在本进程新增 1 段小映射）；无作用域的进程这 4 段被清掉 =>
+      loader 在这些进程里执行过（含 app_zygote 进程），不是被跳过。
+
+## 3. Zygisk Next 状态
+version=1.4.5-836-b13d58a-release
+zygote_states=1 / inject_state=1 / hook_mode=255
+modules64=zygisk_lsposed,playintegrityfix,devmask
+LSPosed 模块作用域表(scope)：只有 io.github.a13e300.fusefixer -> com.google.android.providers.media.module
+=> 目标包当前没有任何模块作用域，故实测看不到任何模块载荷（不是'不支持'，而是'没派活'）。
+
+## 4. 内存/ptrace 可达性（作为备选注入路线评估）
+dd if=/proc/<pid>/mem: 自家 shell(ksu) EIO、init EIO、app 主进程 EIO => 该内核/策略拒绝 /proc/pid/mem 读，
+ptrace 类注入需要在 SELinux 上额外放行，不作为首选。
+
+## 5. 目标 so 的 libc 导入（决定 hook 落点）
+U open@LIBC / __open_2@LIBC / __openat_2@LIBC / openat(经 PLT) / write@LIBC / __write_chk@LIBC_N /
+U read@LIBC / __read_chk@LIBC / pread@LIBC / __pread_chk@LIBC / mmap@LIBC / fopen@LIBC / fwrite@LIBC
+=> 探测走标准 libc 符号（含 _FORTIFY 变体），in-process PLT/inline hook 可覆盖；必须同时挂 __open_2/__openat_2/__write_chk。
+
+## 6. helper 生命周期
+启动后 ~2 分钟内出现并短时存活（pidof 采样 184 次才命中一次），扫描结束即退出；
+=> 只能靠'fork 时随进程加载'的注入（Zygisk 正是这种），不能靠事后 attach。

@@ -1,0 +1,3 @@
+450 /data/misc/hide_my_applist_nfyyfmewzbmaotym/config.json.hidesu-bak
+===after-reset===
+450 /data/misc/hide_my_applist_nfyyfmewzbmaotym/config.json

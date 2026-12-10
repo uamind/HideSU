@@ -1,0 +1,40 @@
+#!/sbin/sh
+###############################################################################
+# HideSU 安装引导（Magisk / 通用 recovery 兼容层）
+# KernelSU 会直接执行 customize.sh，此文件仅作兜底
+###############################################################################
+umask 022
+OUTFD=$2
+ZIPFILE=$3
+
+ui_print() {
+  if [ -n "$OUTFD" ]; then
+    echo "ui_print $1" >&"$OUTFD"
+    echo "ui_print" >&"$OUTFD"
+  else
+    echo "$1"
+  fi
+}
+abort() { ui_print "$1"; exit 1; }
+
+mount /data 2>/dev/null
+mount -o rw,remount / 2>/dev/null
+
+[ -z "$ZIPFILE" ] && ZIPFILE=$0
+TMPDIR=/dev/tmp/hidesu
+rm -rf "$TMPDIR"
+mkdir -p "$TMPDIR"
+
+ui_print "- 解压模块包"
+unzip -o "$ZIPFILE" -x 'META-INF/*' -d "$TMPDIR" >/dev/null 2>&1 || abort "! 解压失败"
+
+MODPATH="$TMPDIR"
+export MODPATH OUTFD
+BOOTMODE=true
+export BOOTMODE
+
+sh "$MODPATH/customize.sh" || abort "! 安装脚本执行失败"
+
+ui_print "- 收尾"
+rm -rf "$TMPDIR"
+exit 0

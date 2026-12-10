@@ -1,0 +1,8 @@
+===uptime===
+ 15:02:54 up 46 min,  0 users,  load average: 13.51, 13.75, 13.61
+9d3a6c1f-3373-4aa2-bfa7-f8a1dbe38b54
+===dmesg===
+[  406.967852] susfs:[0][17618][susfs_add_sus_path] flagged AS_FLAGS_SUS_PATH on pathname: '/data/local/tmp/zygisk-assistant.zip', ino: '97088', inode->i_mapping->flags: 0x200000000
+[  406.981212] susfs:[0][17624][susfs_add_sus_path] flagged AS_FLAGS_SUS_PATH on pathname: '/data/local/tmp/zygisk-next.zip', ino: '106570', inode->i_mapping->flags: 0x200000000
+[ 1552.860780] susfs:[0][26421][susfs_add_sus_path] flagged AS_FLAGS_SUS_PATH on pathname: '/data/local/tmp/zygisk-assistant.zip', ino: '97088', inode->i_mapping->flags: 0x200000000
+[ 1552.904719] susfs:[0][26431][susfs_add_sus_path] flagged AS_FLAGS_SUS_PATH on pathname: '/data/local/tmp/zygisk-next.zip', ino: '106570', inode->i_mapping->flags: 0x200000000

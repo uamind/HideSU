@@ -1,0 +1,12 @@
+ls: /data/adb/hidesu/config/pif.json: No such file or directory
+ls: /data/adb/pif.json: No such file or directory
+===module-config===
+default.conf
+hma_scope.tmpl
+hma_seed.json
+keybox_whitelist
+pif_default.json
+targets.d
+ts_targets.conf
+===targets-dir===
+chunqiu.conf

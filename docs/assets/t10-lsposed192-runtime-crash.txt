@@ -1,0 +1,14 @@
+# t10 · LSPosed v1.9.2 on Android 16 runtime crash logcat (crash buffer extract)
+
+11-27 09:45:43.392 17757 17757 F linker  : CANNOT LINK EXECUTABLE "/apex/com.android.art/bin/dex2oat64": library "libartpalette.so" not found: needed by main executable
+11-27 09:45:43.640 17966 17966 F linker  : CANNOT LINK EXECUTABLE "/apex/com.android.art/bin/dex2oat64": library "libartpalette.so" not found: needed by main executable
+11-27 09:48:30.019 15052 15052 F libc    : Fatal signal 11 (SIGSEGV), code 1 (SEGV_MAPERR), fault addr 0x0 in tid 15052 (lsposed.manager), pid 15052 (lsposed.manager)
+11-27 09:48:30.185 22942 22942 F DEBUG   : Cmdline: usap64
+11-27 09:48:30.185 22942 22942 F DEBUG   : pid: 15052, tid: 15052, name: lsposed.manager  >>> usap64 <<<
+11-27 09:48:30.186 22942 22942 F DEBUG   :   NOTE:   /data/adb/modules/zygisk_lsposed/zygisk/arm64-v8a.so
+11-27 09:48:30.186 22942 22942 F DEBUG   :       #01 pc 000000000000bcdc  /data/adb/modules/zygisk_lsposed/zygisk/arm64-v8a.so
+11-27 09:49:04.856 15899 15899 F libc    : Fatal signal 11 (SIGSEGV), code 1 (SEGV_MAPERR), fault addr 0x0 in tid 15899 (lsposed.manager), pid 15899 (lsposed.manager)
+11-27 09:49:04.949 23220 23220 F DEBUG   : Cmdline: usap64
+11-27 09:49:04.949 23220 23220 F DEBUG   : pid: 15899, tid: 15899, name: lsposed.manager  >>> usap64 <<<
+11-27 09:49:04.949 23220 23220 F DEBUG   :   NOTE:   /data/adb/modules/zygisk_lsposed/zygisk/arm64-v8a.so
+11-27 09:49:04.949 23220 23220 F DEBUG   :       #01 pc 000000000000bcdc  /data/adb/modules/zygisk_lsposed/zygisk/arm64-v8a.so

@@ -1,0 +1,6 @@
+# 断点续跑（拔线）实测：run 期间 kill adb-server，设备侧继续
+reset => STAGE=INIT
+pipeline started 10:27:5x
+10:28:03 adb kill-server（模拟拔线）
+10:28:11 重连后状态: STAGE=S4 / STAGE_STATUS=done / PENDING_REBOOT=0
+主机侧日志尾: ---- 执行 S5 ----（设备侧未中断）

@@ -1,0 +1,55 @@
+===stage===
+KMI=android15-6.6
+ZYGISK_GATE=open
+FAILED_AT=
+FAILED_REASON=
+REBOOT_COUNT=2
+REBOOT_MODE=soft
+REBOOT_STEPS=soft
+SERVICE_GEN=1795760524.4826
+S2_PARTIAL_REASON=软件 keybox（未命中 sha256 白名单）
+S2_KEYBOX=partial
+S2_PARTIAL=1
+LAST_RESUME_FROM=S2
+LAST_RESUME_RESULT=partial
+LAST_RESUME_TO=S2
+LAST_RESUME_TS=1795760534
+LAST_RESUME_AT=2026-11-27 14:22:14
+PENDING_REBOOT=0
+PENDING_STAGE=
+PENDING_BOOT=
+PIPELINE_TO=S5
+FG_STATE=loaded
+SCORE=72
+STAGE_STATUS=done
+STAGE=DONE
+LAST_TS=1795760576
+PIPELINE_ON=0
+
+===reboot_required===
+
+===boot_id_state===
+9d3a6c1f-3373-4aa2-bfa7-f8a1dbe38b54
+
+===state.conf===
+SELHARDEN_TS=1795761713
+SELHARDEN_COVER=10/10
+APPLIED=1
+APPLIED_TS=1795761715
+L_DEPS=on (9/9)
+L_SUSFS=on
+L_SELHARDEN=on
+L_MOUNT=on
+L_PROP=on
+L_APP=partial
+L_INTEGRITY=on
+L_HMA=完成：本次注入 0 条，黑名单现有 2 条
+
+===stage---json===
+/system/bin/sh: hidesu: inaccessible or not found
+
+===stage_last.json===
+{"ok":true,"stage":"S5","status":"done","dry_run":false,"next":"DONE","failed":"","skipped":"","steps":[{"name":"apply","status":"ok","detail":"OK deps=on (9/9) susfs=on mount=on props=on apps=partial integrity=on"},{"name":"check","status":"ok","detail":"评分 72/100（root 视角，最终裁决以检测器实测为准）"}],"state":{"stage":"S5","next":"DONE","pending_reboot":0,"pending_stage":"","failed_at":"","zygisk_gate":"open","kmi":"android15-6.6","score":"72","s2_partial":1,"s2_keybox":"partial"},"ts":1795760576}
+
+===progress.json===
+{"phase":"done","current":"hybrid-mount","done":9,"total":9,"failed":[],"started_ts":1795761710,"updated_ts":1795761710}

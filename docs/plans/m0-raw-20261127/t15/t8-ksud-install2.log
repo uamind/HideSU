@@ -1,0 +1,84 @@
+- Module size: 568.26 kB
+- Installing to /data/adb/modules_update/hidesu_oneshot
+- Extracting module files
+- Running module installer
+- Current boot slot: _a
+- Device is system-as-root
+Archive:  /data/local/tmp/HideSU-3.0.1-rc.zip
+  inflating: module.prop
+*********************
+ HideSU 一键隐身 
+ by YG 
+*********************
+**************************
+ Powered by KernelSU-Next 
+**************************
+Archive:  /data/local/tmp/HideSU-3.0.1-rc.zip
+  inflating: customize.sh
+- Extracting module files
+Archive:  /data/local/tmp/HideSU-3.0.1-rc.zip
+  inflating: post-fs-data.sh
+  inflating: module.prop
+   creating: bin/
+  inflating: bin/piffeed
+  inflating: bin/fgprio
+  inflating: bin/depfetch
+  inflating: bin/selharden
+  inflating: bin/teesimfeed
+  inflating: bin/lib.sh
+  inflating: bin/selfcheck.sh
+  inflating: bin/hidesu
+  inflating: bin/hmafeed
+  inflating: bin/tsfeed
+  inflating: uninstall.sh
+   creating: config/
+  inflating: config/pif_default.json
+   creating: config/targets.d/
+  inflating: config/targets.d/chunqiu.conf
+  inflating: config/keybox_whitelist
+  inflating: config/hma_seed.json
+  inflating: config/ts_targets.conf
+  inflating: config/hma_scope.tmpl
+  inflating: config/default.conf
+  inflating: config/hma_scope_detector.tmpl
+   creating: webroot/
+  inflating: webroot/index.html
+  inflating: webroot/style.css
+  inflating: webroot/app.js
+  inflating: service.sh
+   creating: deps/
+  inflating: deps/catalog.tsv
+   creating: ko/
+  inflating: ko/android14-6.1_arm64_fgetpriority.ko
+  inflating: ko/android15-6.6_arm64_fgetpriority.ko
+  inflating: ko/android14-5.15_arm64_fgetpriority.ko
+  inflating: ko/android13-5.15_arm64_fgetpriority.ko
+  inflating: ko/android17-6.18_arm64_fgetpriority.ko
+  inflating: ko/android13-5.10_arm64_fgetpriority.ko
+  inflating: ko/android16-6.12_arm64_fgetpriority.ko
+  inflating: ko/android12-5.10_arm64_fgetpriority.ko
+  inflating: customize.sh
+  inflating: action.sh
+ 
+  ██╗  ██╗██╗██████╗ ███████╗███████╗██╗   ██╗
+  ██║  ██║██║██╔══██╗██╔════╝██╔════╝██║   ██║
+  ███████║██║██║  ██║█████╗  ███████╗██║   ██║
+  ██╔══██║██║██║  ██║██╔══╝  ╚════██║██║   ██║
+  ██║  ██║██║██████╔╝███████╗███████║╚██████╔╝
+  ╚═╝  ╚═╝╚═╝╚═════╝ ╚══════╝╚══════╝ ╚═════╝
+           一键隐身 · 单模块接管全栈
+ 
+- 平台: KernelSU 3.4.2-198-g7ccf6147 (33553)
+- 初始化数据目录 /data/adb/hidesu
+- 设置权限
+- 写入默认配置 config.conf
+- 预置 keybox 白名单 config/keybox_whitelist
+- 探测内核能力
+- SUSFS 内核补丁: yes
+- Zygisk 环境: no
+ 
+- 安装完成，重启后自动接管
+- 打开模块 WebUI 点「一键隐藏」或执行: su -c hidesu apply
+ 
+- Done
+- Module installed successfully!

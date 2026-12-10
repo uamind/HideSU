@@ -1,0 +1,16 @@
+===lsmod===
+fgetpriority           16384  0 
+===fgstate===
+FG_STATE=loaded
+===dmesg===
+[  289.700598] fgetpriority: arm64_branch_patch: callsite 0xffffffe35f744e5c to hook 0xffffffe35eebe01c inside range! (delta: -8941120 bytes)
+[  289.700665] fgetpriority: arm64_branch_patch: patched callsite: 0xffffffe35f744e5c ret: 0
+[  289.700679] fgetpriority: arm64_branch_patch: found call site at 0xffffffe35f745124 w/ .inst 0x97e5ecfa 
+[  289.700680] fgetpriority: arm64_branch_patch: callsite 0xffffffe35f745124 to hook 0xffffffe35eebe01c inside range! (delta: -8941832 bytes)
+[  289.700761] fgetpriority: arm64_branch_patch: patched callsite: 0xffffffe35f745124 ret: 0
+[  289.700764] fgetpriority: getpriority_hook_init: ok! 
+[  289.700765] fgetpriority: init: ret: 0
+[  289.700782] fgetpriority: init: ok!
+===ko-file===
+android15-6.6_arm64_fgetpriority.ko
+===FGPRIOR_DONE===

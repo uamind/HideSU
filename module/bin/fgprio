@@ -1,0 +1,72 @@
+#!/system/bin/sh
+# HideSU · fgetpriority 管理器
+# 作用：加载 fgetpriority 内核模块，过滤 getpriority/setpriority/ioprio_* 系统调用。
+#      这是消除「隐藏应用列表生效」的关键一环——HMA 的 hook 会从这些调用里漏出痕迹。
+# 依赖：内核需支持 ksud insmod（KernelSU 全系支持）。
+
+set -u
+. /data/adb/modules/hidesu_oneshot/bin/lib.sh 2>/dev/null || true
+
+KO_DIR=/data/adb/modules/hidesu_oneshot/ko
+
+kmi_id() {
+  _r=$(uname -r 2>/dev/null)
+  _k=$(printf '%s' "$_r" | sed -n 's/^\([0-9][0-9]*\.[0-9][0-9]*\).*/\1/p')
+  _a=$(printf '%s' "$_r" | sed -n 's/.*-android\([0-9][0-9]*\).*/\1/p')
+  [ -n "$_a" ] && [ -n "$_k" ] && printf 'android%s-%s' "$_a" "$_k"
+}
+
+ko_path() {
+  _id=$(kmi_id)
+  [ -n "$_id" ] || return 1
+  _p="$KO_DIR/${_id}_arm64_fgetpriority.ko"
+  [ -f "$_p" ] && printf '%s' "$_p"
+}
+
+# 判定改用 lsmod（dmesg 环形缓冲会被冲掉，长 uptime 下原判定会误报「未加载」）
+is_loaded() {
+  lsmod 2>/dev/null | grep -q '^fgetpriority'
+}
+
+cmd_status() {
+  _id=$(kmi_id)
+  echo "KMI        : ${_id:-未知}"
+  _p=$(ko_path) && echo "模块文件   : $_p" || echo "模块文件   : 无匹配（当前 KMI 未内置）"
+  if is_loaded; then echo "加载状态   : 已加载"; else echo "加载状态   : 未加载"; fi
+  return 0
+}
+
+# 加载（对齐官方 aerath-stuff/fgetpriority v0.0.4 的 service.sh 做法）：
+#   1) 取 kallsyms_lookup_name 地址（期间临时放开 kptr_restrict，用完还原）
+#   2) 已加载则先 rmmod 热重载（patch 式模块需重载才干净）
+#   3) 优先直接 insmod 并传 kallsyms_lookup_name_fn，失败再回落 ksud insmod
+# 说明：官方 ko 与本模块内置 ko 字节完全一致（8 变体同大小），差异只在加载方式。
+cmd_load() {
+  _p=$(ko_path) || { echo "当前内核 KMI 无匹配模块（$(kmi_id)）"; return 1; }
+  if lsmod 2>/dev/null | grep -q '^fgetpriority'; then
+    rmmod fgetpriority 2>/dev/null
+  fi
+  _kptr=$(cat /proc/sys/kernel/kptr_restrict 2>/dev/null)
+  echo 1 > /proc/sys/kernel/kptr_restrict 2>/dev/null
+  _addr=$(grep " kallsyms_lookup_name$" /proc/kallsyms 2>/dev/null | awk '{print "0x"$1}' | head -1)
+  [ -n "$_kptr" ] && echo "$_kptr" > /proc/sys/kernel/kptr_restrict 2>/dev/null
+  if [ -n "$_addr" ]; then
+    insmod "$_p" kallsyms_lookup_name_fn="$_addr" 2>/dev/null && { echo "加载成功: $(basename "$_p")"; return 0; }
+    _k=/data/adb/ksu/bin/ksud; [ -x "$_k" ] || _k=ksud
+    _out=$("$_k" insmod "$_p" kallsyms_lookup_name_fn="$_addr" 2>&1)
+  else
+    _k=/data/adb/ksu/bin/ksud; [ -x "$_k" ] || _k=ksud
+    _out=$("$_k" insmod "$_p" 2>&1)
+  fi
+  case "$_out" in
+    *Loaded*|*loaded*) echo "加载成功: $(basename "$_p")"; return 0 ;;
+    *) echo "加载失败: $_out"; return 1 ;;
+  esac
+}
+
+case "${1:-status}" in
+  status) cmd_status ;;
+  load)   cmd_load ;;
+  unload) echo "fgetpriority 以 patch 方式挂载，卸载需重启设备" ;;
+  *) echo "用法: fgprio {status|load|unload}"; exit 1 ;;
+esac

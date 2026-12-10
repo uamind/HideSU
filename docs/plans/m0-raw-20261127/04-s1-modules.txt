@@ -1,0 +1,30 @@
+===modules===
+hidesu_oneshot
+hma_oss_zygisk
+hybrid_mount
+pathmask
+playintegrityfix
+teesim
+tricky_store
+zygisk-assistant
+zygisksu
+===zygisksu===
+total 62
+drwxr-xr-x  6 root root 3452 2026-11-27 14:21 .
+drwxr-xr-x 11 root root 3452 2026-11-27 14:21 ..
+-rw-r--r--  1 root root 2142 2026-11-27 14:18 action.sh
+drwxr-xr-x  2 root root 3452 2026-11-27 14:18 bin
+-rw-r--r--  1 root root  229 2026-11-27 14:18 cleanup.sh
+-rw-r--r--  1 root root   41 2026-11-27 14:18 emulated-soft-reboot.sh
+drwxr-xr-x  2 root root 3452 2026-11-27 14:18 lib
+drwxr-xr-x  2 root root 3452 2026-11-27 14:18 lib64
+-rw-r--r--  1 root root   96 2026-11-27 14:18 machikado
+-rw-r--r--  1 root root   96 2026-11-27 14:18 mazoku
+-rw-r--r--  1 root root  302 2026-11-27 14:42 module.prop
+-rw-r--r--  1 root root  211 2026-11-27 14:18 module.prop.orig
+-rw-r--r--  1 root root  818 2026-11-27 14:18 post-fs-data.sh
+-rw-r--r--  1 root root  304 2026-11-27 14:18 sepolicy.rule
+-rw-r--r--  1 root root  317 2026-11-27 14:18 service.sh
+-rw-r--r--  1 root root  219 2026-11-27 14:18 uninstall.sh
+drwxr-xr-x  3 root root 3452 2026-11-27 14:18 webroot
+===zygisk-next===

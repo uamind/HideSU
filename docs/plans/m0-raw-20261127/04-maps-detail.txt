@@ -1,0 +1,12 @@
+2d4ae0e000-2d4ae51000 r-xp 00000000 fe:36 114861                         /data/adb/modules/zygisk-assistant/zygisk/arm64-v8a.so
+2d4ae54000-2d4ae57000 rw-p 00042000 fe:36 114861                         /data/adb/modules/zygisk-assistant/zygisk/arm64-v8a.so
+2d4ae5a000-2d4ae5b000 rw-p 00044000 fe:36 114861                         /data/adb/modules/zygisk-assistant/zygisk/arm64-v8a.so
+2d4ae5d000-2d4ae60000 r-xp 00000000 fe:36 116106                         /data/adb/modules/hma_oss_zygisk/zygisk/arm64-v8a.so
+2d4ae63000-2d4ae64000 rw-p 00002000 fe:36 116106                         /data/adb/modules/hma_oss_zygisk/zygisk/arm64-v8a.so
+2d4ae67000-2d4ae68000 rw-p 00002000 fe:36 116106                         /data/adb/modules/hma_oss_zygisk/zygisk/arm64-v8a.so
+2d4ae69000-2d4aec9000 r-xp 00000000 fe:36 116005                         /data/adb/modules/playintegrityfix/zygisk/arm64-v8a.so
+2d4aecc000-2d4aed2000 rw-p 0005f000 fe:36 116005                         /data/adb/modules/playintegrityfix/zygisk/arm64-v8a.so
+2d4aed5000-2d4aed6000 rw-p 00064000 fe:36 116005                         /data/adb/modules/playintegrityfix/zygisk/arm64-v8a.so
+2d4b846000-2d4b90c000 r-xp 00000000 fe:36 115604                         /data/adb/modules/zygisksu/lib64/libzygisk.so
+2d4b90f000-2d4b911000 rw-p 000c5000 fe:36 115604                         /data/adb/modules/zygisksu/lib64/libzygisk.so
+2d4b914000-2d4b918000 rw-p 000c6000 fe:36 115604                         /data/adb/modules/zygisksu/lib64/libzygisk.so

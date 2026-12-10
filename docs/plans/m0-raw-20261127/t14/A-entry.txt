@@ -1,0 +1,15 @@
+===cq-package===
+package:/data/app/~~PM-PuOEk7ubA378augKfBw==/com.chunqiunativecheck-0a9hkFxEEEQGVTkd9BTrfw==/base.apk
+    versionCode=76 minSdk=28 targetSdk=35
+    versionName=4.6.3
+      firstInstallTime=2026-11-26 09:32:18
+===cq-activity===
+com.chunqiunativecheck/.SplashActivity
+===hunter===
+package:/data/app/~~lQK1tgkaBRUT7MiWCIfrGA==/com.zhenxi.hunter-3zucP1VvEJg1lsFIH_0zFw==/base.apk
+com.zhenxi.hunter/.MainActivity
+===screen-state===
+      screenState=SCREEN_STATE_ON
+  mWakefulness=Awake
+  mWakefulnessChanging=false
+  mHoldingDisplaySuspendBlocker=true

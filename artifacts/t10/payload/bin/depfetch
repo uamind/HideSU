@@ -1,0 +1,1189 @@
+#!/system/bin/sh
+###############################################################################
+# HideSU 依赖投递器 —— 自动下载、校验、安装所需模块
+#   depfetch list            列出依赖与安装状态
+#   depfetch ensure          补齐全部缺失依赖（幂等）
+#   depfetch install <id>    安装单项
+#   depfetch stage S0..S5 [--dry-run]  按阶段安装（docs/plans/16 §3，幂等）
+#   depfetch stage status    打印阶段状态（单行 JSON）
+#   depfetch stage reset     清零阶段状态（测试/回滚用）
+#   进度上报: state/progress.json（单行 JSON，下载/安装每步原子刷新，WebUI 1.5s 轮询）
+#   单写者锁: state/depfetch.lock（mkdir 原子锁；install 重试 1s×30，ensure 立即 busy）
+#   多内核变体源：url 含 {av}/{kv} 占位 + sha256 写 '变体=sha;变体=sha' 映射，
+#   由 resolve_variant() 按设备 ro.build.version.release / uname -r 选变体
+###############################################################################
+MODDIR=${0%/*}
+MODDIR=${MODDIR%/bin}
+. "$MODDIR/bin/lib.sh"
+BIN="$MODDIR/bin"
+CAT="$MODDIR/deps/catalog.tsv"
+REBOOT_FLAG="$HS_STATE/reboot_required"
+# ---------------- 进度上报 + 单写者锁（doc19 §7.3 方案 C / §9#7，契约①） ----------------
+# progress.json: {"phase":"download|install|done|failed","current":"<catalog id>",
+#   "done":<已处理条目数含失败>,"total":<catalog 总数或 1>,"failed":["id",...],
+#   "started_ts":<epoch>,"updated_ts":<epoch>} —— 单行 JSON，$PROGRESS.tmp + mv 原子替换；
+#   终态保留文件，下次任务启动重置；stage 流水线不是写者（只有 ensure/install 持锁写）。
+# depfetch.lock: mkdir 原子锁目录（busybox/toybox 无 flock），持锁方把 pid 写进 $LOCK/pid；
+#   install <id> 拿不到锁重试 1s×30 后按 busy 退非 0(4)；ensure/ensure-bg 拿不到锁立即退；
+#   发现锁存在且 kill -0 pid 失败 → 清 stale 锁与 stale progress.json（kill -9 残留不阻塞）。
+PROGRESS="$HS_STATE/progress.json"
+LOCK="$HS_STATE/depfetch.lock"
+PG_ACTIVE=0; PG_PHASE=""; PG_CUR=""; PG_DONE=0; PG_TOTAL=0; PG_FAILED=""; PG_START=0
+
+hs_progress_emit() { # PHASE [CURRENT] —— 原子写 state/progress.json（tmp+mv）
+  PG_PHASE="$1"; [ -n "$2" ] && PG_CUR="$2"
+  [ "$PG_ACTIVE" = "1" ] || return 0
+  _pg_ts=$(date +%s)
+  _pg_fa="[]"
+  if [ -n "$PG_FAILED" ]; then
+    _pg_items=""; _pg_sp=""
+    for _pg_f in $PG_FAILED; do
+      _pg_items="$_pg_items$_pg_sp\"$(hs_json_safe "$_pg_f")\""
+      _pg_sp=","
+    done
+    _pg_fa="[$_pg_items]"
+  fi
+  printf '{"phase":"%s","current":"%s","done":%s,"total":%s,"failed":%s,"started_ts":%s,"updated_ts":%s}' \
+    "$(hs_json_safe "$PG_PHASE")" "$(hs_json_safe "$PG_CUR")" \
+    "$PG_DONE" "$PG_TOTAL" "$_pg_fa" "$PG_START" "$_pg_ts" \
+    > "$PROGRESS.tmp" 2>/dev/null && mv -f "$PROGRESS.tmp" "$PROGRESS" 2>/dev/null
+  return 0
+}
+
+hs_dep_fail() { # ID —— 记失败 id（failed 数组随步增长），按当前 phase 刷新 updated_ts
+  PG_FAILED="$PG_FAILED $1"
+  hs_progress_emit "$PG_PHASE" "$1"
+}
+
+hs_dep_lock_try() { mkdir "$LOCK" 2>/dev/null && printf '%s\n' "$$" > "$LOCK/pid" 2>/dev/null; }
+
+hs_dep_lock_acquire() { # RETRIES —— 0=只试一次；>0=失败后每秒重试（含 stale 清理）
+  _lk_n=0; _lk_max="${1:-0}"
+  while :; do
+    if hs_dep_lock_try; then return 0; fi
+    # 锁被占：持有者已死（kill -9 残留）或锁损坏 → 清 stale 锁 + stale progress.json，
+    # 清完立即重试一次（不计重试预算），仍失败再走正常重试/预算路径。
+    # （mkdir 成功到写入 pid 之间存在极小 TOCTOU 窗口，按损坏锁清理解，最坏短暂抢锁一次）
+    _lk_pid=$(cat "$LOCK/pid" 2>/dev/null)
+    _lk_stale=0
+    case "$_lk_pid" in
+      ''|*[!0-9]*) _lk_stale=1 ;;
+      *) kill -0 "$_lk_pid" 2>/dev/null || _lk_stale=1 ;;
+    esac
+    if [ "$_lk_stale" = "1" ]; then
+      rm -rf "$LOCK"; rm -f "$PROGRESS"
+      if hs_dep_lock_try; then return 0; fi
+    fi
+    [ "$_lk_n" -ge "$_lk_max" ] && return 1
+    _lk_n=$((_lk_n+1))
+    sleep 1
+  done
+}
+
+hs_dep_lock_release() { # 只有持锁者本人清锁，防误删他人锁
+  _lk_own=$(cat "$LOCK/pid" 2>/dev/null)
+  [ "$_lk_own" = "$$" ] && rm -rf "$LOCK"
+  return 0
+}
+trap 'hs_dep_lock_release' EXIT
+trap 'exit' INT TERM HUP
+
+hs_dep_writer_begin() { # RETRIES TOTAL —— 拿写者锁并重置进度（phase=download 起点）
+  mkdir -p "$HS_STATE" "$HS_CACHE" 2>/dev/null
+  hs_dep_lock_acquire "$1" || return 1
+  PG_START=$(date +%s)
+  PG_DONE=0; PG_TOTAL="$2"; PG_FAILED=""; PG_CUR=""
+  PG_ACTIVE=1
+  hs_progress_emit download ""
+  return 0
+}
+
+hs_dep_writer_end() { # 收尾：置终态 phase=done/failed（保留文件）并清锁
+  if [ "$PG_ACTIVE" = "1" ]; then
+    if [ -n "$PG_FAILED" ]; then hs_progress_emit failed; else hs_progress_emit done; fi
+    PG_ACTIVE=0
+  fi
+  hs_dep_lock_release
+  return 0
+}
+
+mirrors() {
+  _m=$(hs_cfg MIRRORS "https://ghfast.top/ https://gh-proxy.com/ https://ghproxy.net/ direct")
+  printf '%s' "$_m"
+}
+
+# ---------------- 设备变体解析（多内核变体源） ----------------
+# catalog 的 url 可含 {av}（Android 主版本）/ {kv}（内核 major.minor）占位，
+# sha256 列写 '变体=sha;变体=sha' 映射；单值 sha + 无占位的老行原样返回。
+hs_android_major() {
+  # .ko 变体必须跟「内核」的 android 标签走，不能跟 ROM 的 release 走：
+  # 例：Galaxy S23U 跑 Android 17 用户态，但内核是 5.15.197-android13，
+  # 用 release=17 会走「不高于设备 Android 的最高变体」回退，选中 android14-5.15，
+  # vermagic 不匹配 -> .ko 加载失败。内核串里的 -androidNN 才是权威。
+  _krel=$(uname -r 2>/dev/null | sed -n 's/.*-android\([0-9][0-9]*\).*/\1/p' | head -1)
+  if [ -n "$_krel" ]; then printf '%s' "$_krel"; return 0; fi
+  _rel=$(getprop ro.build.version.release 2>/dev/null | head -1)
+  _rel=${_rel%%.*}
+  _rel=$(printf '%s' "$_rel" | tr -cd '0-9')
+  if [ -n "$_rel" ]; then printf '%s' "$_rel"; return 0; fi
+  _sdk=$(getprop ro.build.version.sdk 2>/dev/null | head -1)
+  _sdk=$(printf '%s' "$_sdk" | tr -cd '0-9')
+  case "$_sdk" in
+    31|32) printf '12' ;; 33) printf '13' ;; 34) printf '14' ;;
+    35) printf '15' ;; 36) printf '16' ;; 37|38) printf '17' ;;
+  esac
+}
+
+hs_kernel_mm() {
+  _k=$(uname -r 2>/dev/null)
+  _k=${_k%%-*}
+  printf '%s' "$_k" | cut -d. -f1,2
+}
+
+# resolve_variant url sha -> R_URL / R_SHA / R_VAR
+#   精确变体 -> 同内核 ABI 中不高于设备 Android 的最高变体 -> 同内核最低变体
+#   解析不出就失败（宁可装不上，也不刷入错内核的 .ko）
+resolve_variant() {
+  R_URL="$1"; R_SHA="$2"; R_VAR=""
+  _tpl=0; case "$1" in *'{av}'*|*'{kv}'*) _tpl=1 ;; esac
+  _map=0; case "$2" in *=*) _map=1 ;; esac
+  [ "$_tpl" = 0 ] && [ "$_map" = 0 ] && return 0
+  _av=$(hs_android_major); _kv=$(hs_kernel_mm)
+  _keys=""
+  if [ "$_map" = 1 ]; then
+    _sifs=$IFS; IFS=';'
+    for _e in $2; do case "$_e" in *=*) _keys="$_keys ${_e%%=*}" ;; esac; done
+    IFS=$_sifs
+  fi
+  _hit=""; _a=""; _b=""
+  if [ -n "$_keys" ]; then
+    if [ -n "$_av" ] && [ -n "$_kv" ]; then
+      for _k in $_keys; do [ "$_k" = "android${_av}-${_kv}" ] && _hit="$_k"; done
+    fi
+    if [ -z "$_hit" ] && [ -n "$_kv" ]; then
+      _leq=""; _leqa=0; _low=""; _lowa=999
+      for _k in $_keys; do
+        case "$_k" in *"-${_kv}") ;; *) continue ;; esac
+        _x=${_k#android}; _x=${_x%%-*}
+        case "$_x" in ''|*[!0-9]*) continue ;; esac
+        if [ -n "$_av" ] && [ "$_x" -le "$_av" ] && [ "$_x" -gt "$_leqa" ]; then _leq="$_k"; _leqa=$_x; fi
+        if [ "$_x" -lt "$_lowa" ]; then _low="$_k"; _lowa=$_x; fi
+      done
+      [ -n "$_leq" ] && _hit="$_leq"
+      [ -z "$_hit" ] && _hit="$_low"
+    fi
+    if [ -z "$_hit" ]; then
+      hs_log warn "无匹配变体: android${_av:-?}/内核${_kv:-?}，候选:${_keys}"
+      return 1
+    fi
+    _a=${_hit#android}; _a=${_a%%-*}; _b=${_hit##*-}
+    _sifs=$IFS; IFS=';'
+    for _e in $2; do case "$_e" in "$_hit="*) R_SHA=${_e#*=} ;; esac; done
+    IFS=$_sifs
+    [ -n "$R_SHA" ] || { hs_log warn "变体 $_hit 缺 sha256"; return 1; }
+  else
+    # 模板 URL 但只钉单值 sha：按设备替换占位，校验仍按单 sha 严格比对
+    if [ -z "$_av" ] || [ -z "$_kv" ]; then
+      hs_log warn "模板 URL 需要设备 android/内核信息"
+      return 1
+    fi
+    _a="$_av"; _b="$_kv"; _hit="android${_av}-${_kv}"
+  fi
+  _u="$1"
+  case "$_u" in *'{av}'*) _u=$(printf '%s' "$_u" | sed "s|{av}|${_a}|g") ;; esac
+  case "$_u" in *'{kv}'*) _u=$(printf '%s' "$_u" | sed "s|{kv}|${_b}|g") ;; esac
+  R_URL="$_u"; R_VAR="$_hit"
+  return 0
+}
+
+fetch_one() { # id url sha -> F_FILE（成功时置为落地 zip 路径）
+  F_FILE=""
+  _id="$1"; _url="$2"; _sha="$3"; _base="$HS_CACHE/$_id"
+  resolve_variant "$_url" "$_sha" || { hs_log warn "变体解析失败: ${_id}（跳过投递）"; return 1; }
+  _url="$R_URL"; _sha="$R_SHA"
+  [ -n "$R_VAR" ] && hs_log info "变体[$_id] $R_VAR -> $_url"
+  mkdir -p "$HS_CACHE"
+  for m in $(mirrors); do
+    case "$_url" in http*) ;; *) hs_log warn "非法 URL: $_url"; return 1;; esac
+    if [ "$m" = "direct" ]; then
+      _src="$_url"
+    else
+      case "$m" in */) _src="${m}$_url";; *) _src="${m}/$_url";; esac
+    fi
+    _ext="zip"
+    case "$_url" in *.apk) _ext="apk";; esac
+    _out="${_base}.${_ext}"
+    hs_log info "下载[$_id] <- $_src"
+    if hs_dl "$_src" "$_out"; then
+      _got=$(hs_sha256 "$_out")
+      if [ "$_got" = "$_sha" ]; then
+        hs_log info "校验通过[$_id] sha256=$_got"
+        F_FILE="$_out"
+        hs_progress_emit download "$_id"      # fetch_one 成功（校验通过）
+        return 0
+      fi
+      hs_log warn "校验失败[$_id] got=$_got want=$_sha ，换源重试"
+      hs_progress_emit download "$_id"        # sha256 校验失败（换源前）
+      rm -f "$_out"
+    else
+      hs_log warn "下载失败[$_id] <- $_src"
+      hs_progress_emit download "$_id"        # 单镜像下载失败
+    fi
+  done
+  hs_progress_emit download "$_id"            # fetch_one 失败（镜像全部耗尽）
+  return 1
+}
+
+install_mod_zip() {
+  _z="$1"
+  if hs_install_module "$_z"; then return 0; fi
+  return 1
+}
+
+# 等价实现探测：设备上已有同类组件时跳过安装，避免 keystore/zygisk hook 冲突
+equiv_for() {
+  case "$1" in
+    tricky-store)
+      for m in teesim teesimulator; do hs_mod_installed "$m" && { echo "$m"; return 0; }; done ;;
+    hma-oss-zygisk)
+      for m in hma_oss_zygisk hma; do hs_mod_installed "$m" && { echo "$m"; return 0; }; done ;;
+    hma)
+      hs_mod_installed hma_oss_zygisk && { echo "hma_oss_zygisk"; return 0; } ;;
+    zygisk-assistant)
+      hs_mod_installed pathmask || hs_mod_installed devmask ;;
+    zygisk-next)
+      for m in zygisksu zygisk-next; do hs_mod_installed "$m" && { echo "$m"; return 0; }; done ;;
+    pif)
+      for m in playintegrityfix pif; do hs_mod_installed "$m" && { echo "$m"; return 0; }; done ;;
+  esac
+  return 1
+}
+
+# 依赖 Zygisk 运行时的 catalog id —— S1 门禁只拦这一类
+zygisk_class() {
+  case "$1" in
+    pif|hma-oss-zygisk|zygisk-assistant|lsposed) return 0 ;;
+  esac
+  return 1
+}
+
+do_install() { # id
+  _want="$1"
+  _hit=0
+  # S1 硬门禁：Zygisk 起不来时，zygisk 类安装一律中止（HS_FORCE_ZYGISK=1 强制放行）
+  if [ "${HS_FORCE_ZYGISK:-0}" != "1" ] && zygisk_class "$_want" && [ "$(hs_stage_gate)" = "blocked" ]; then
+    hs_log warn "门禁: FAILED_AT=$(hs_stage_get FAILED_AT S1) / 中止 zygisk 类安装: $_want"
+    return 3
+  fi
+  while IFS='|' read -r id name kind modid pkg ver url sha note flags; do
+    case "$id" in ''|'#'*) continue;; esac
+    [ "$id" = "$_want" ] || continue
+    _hit=1
+    _ins=0
+    if [ "$kind" = "module" ]; then hs_mod_installed "$modid" && _ins=1; else hs_pkg_installed "$pkg" && _ins=1; fi
+    if [ "$_ins" = "1" ]; then hs_log info "已安装，跳过: $name"; return 0; fi
+    # 可选依赖门禁（catalog 第 10 列 flags=optional；v3.0.2 依赖策略收敛 B1/B2）：
+    #   hybrid-mount 是 metamodule=1，装上后 ksud module install 一律被拒，会阻断后续模块刷入；
+    #   pathmask 是 LKM 路径遮罩，KMI 错配的 .ko 直接加载失败 → 两者默认不装。
+    #   第 10 列缺省（老行只有 9 列）时 read 得到空串，按必需依赖处理，9 列格式继续兼容。
+    case "$flags" in *optional*) _opt=1 ;; *) _opt=0 ;; esac
+    if [ "$_opt" = "1" ] && [ "$(hs_cfg OPTIONAL_DEPS 0)" != "1" ]; then
+      # 注意：$id 后必须紧跟 ASCII 字符（此处空格）再接多字节字符。
+      # macOS bash 3.2 在 UTF-8 locale 下会把 "$id（" 的（ 前导字节连同变量值一起吞掉，
+      # 宿主机跑探针时跳过日志会丢 id。Android 端不受影响，但一律用 ASCII 括号。
+      hs_log info "可选依赖，默认不装: $id (config OPTIONAL_DEPS=1 才装)"
+      return 0
+    fi
+    if [ "$kind" = "manual" ]; then
+      hs_log warn "需手动置备: $name ($ver) — $note"
+      return 2
+    fi
+    if [ "$id" = "lsposed" ] && [ "$(hs_cfg INSTALL_LSPOSED 0)" != "1" ]; then
+      hs_log info "跳过可选组件: ${name}（会注册 lsposed_file 类型，实测触发异常模块项）"
+      return 0
+    fi
+    _eq=$(equiv_for "$id")
+    if [ -n "$_eq" ]; then hs_log info "已存在等价实现($_eq)，跳过: $name"; return 0; fi
+    hs_progress_emit download "$_want"        # do_install 开始（进入下载）
+    fetch_one "$id" "$url" "$sha" || { hs_log warn "投递失败: $name"; hs_dep_fail "$_want"; return 1; }
+    _file="$F_FILE"
+    [ -n "$_file" ] && [ -f "$_file" ] || { hs_log warn "投递产物缺失: $name"; hs_dep_fail "$_want"; return 1; }
+    hs_progress_emit install "$_want"         # do_install 进入安装（刷入/装 APK）
+    if [ "$kind" = "module" ]; then
+      install_mod_zip "$_file" || { hs_log warn "刷入失败: $name"; hs_dep_fail "$_want"; return 1; }
+      hs_log info "已刷入模块: $name $ver"
+      touch "$REBOOT_FLAG"
+    else
+      if pm install -r -g --user 0 "$_file" >/dev/null 2>&1; then
+        hs_log info "已安装 APK: $name"
+      else
+        hs_log warn "APK 安装失败: $name"
+        hs_dep_fail "$_want"
+        return 1
+      fi
+    fi
+    hs_progress_emit install "$_want"         # do_install 安装完成
+    return 0
+  done < "$CAT"
+  [ "$_hit" = "0" ] && { hs_log warn "未知依赖 ID: $_want"; hs_dep_fail "$_want"; return 1; }
+}
+
+###############################################################################
+# v3.0 阶段化安装引擎 —— docs/plans/16 §3
+#   depfetch stage S0..S5 [--dry-run]   跑单阶段（幂等；dry-run 只探测不落库）
+#   depfetch stage status              打印阶段状态（单行 JSON）
+#   depfetch stage reset               清零阶段状态（测试/回滚）
+#
+# 设计要点
+#   · 每步先查现状再动手，重复执行不重复安装（幂等）。
+#   · F2 决策：单步失败不中断阶段内其余步骤，阶段结果标 partial。
+#   · S1 硬门禁：Zygisk 起不来 → FAILED_AT=S1 + ZYGISK_GATE=blocked，
+#     之后一切 zygisk 类安装（PIF / HMA / Zygisk-Assistant / LSPosed）直接跳过。
+#   · 重启由 T2/T3 的 hidesu stage / service.sh 协调；本引擎只置位
+#     PENDING_REBOOT + PENDING_STAGE + PENDING_BOOT（带 boot_id 快照），
+#     重启后重跑同一阶段即可续跑，不会误判「已重启」。
+#   · 结论一律以最后一行单行 JSON 给出，并落 $HS_STATE/stage_last.json。
+###############################################################################
+DRY=0
+ST_STEPS=""
+ST_FAILS=""
+ST_SKIPS=""
+ST_REBOOT=0
+ST_HARD=0
+STAGE_LAST="$HS_STATE/stage_last.json"
+
+stage_step() { # NAME STATUS DETAIL
+  _st_n="$1"; _st_s="$2"; _st_d="$3"
+  _st_sep=""
+  [ -n "$ST_STEPS" ] && _st_sep=","
+  ST_STEPS="$ST_STEPS$_st_sep{\"name\":\"$_st_n\",\"status\":\"$_st_s\",\"detail\":\"$(hs_json_safe "$_st_d")\"}"
+  case "$_st_s" in
+    ok)              hs_log info "  [$_st_n] $_st_d" ;;
+    warn)            hs_log warn "  [$_st_n] $_st_d" ;;
+    skip)            hs_log info "  [$_st_n] 跳过: $_st_d"; [ "$DRY" = "1" ] || ST_SKIPS="$ST_SKIPS $_st_n" ;;
+    fail)            hs_log warn "  [$_st_n] 失败: $_st_d"; ST_FAILS="$ST_FAILS $_st_n" ;;
+    reboot_required) hs_log warn "  [$_st_n] 待重启: $_st_d"; ST_REBOOT=1 ;;
+    *)               hs_log info "  [$_st_n] $_st_d" ;;
+  esac
+}
+
+# ---------------- F2 缺失清单（PB-03 方案 C · E 项）----------------
+# 跨阶段持久于 state/stage 的 MISSING 键（格式 name|reason;name|reason；reason 已去 ;| 字符）。
+# stage_last.json 的 missing[] = 当前未收口的缺失项（S5 汇总口径，WebUI 可读）。
+stage_missing_add() { # NAME REASON
+  [ "$DRY" = "1" ] && return 0
+  _sm_n="$1"; _sm_r="$2"
+  [ -n "$_sm_n" ] || return 0
+  _sm_r=$(printf '%s' "${_sm_r:-缺失}" | tr -d ';|')
+  [ -n "$_sm_r" ] || _sm_r="缺失"
+  _sm_keep=$(hs_stage_get MISSING "" | tr ';' '\n' | while IFS= read -r _e || [ -n "$_e" ]; do
+    [ -n "$_e" ] || continue
+    [ "${_e%%|*}" = "$_sm_n" ] && continue
+    printf '%s\n' "$_e"
+  done)
+  hs_stage_set MISSING "$(printf '%s\n%s\n' "$_sm_keep" "${_sm_n}|${_sm_r}" | awk 'NF { s = (s == "" ? $0 : s ";" $0) } END { print s }')"
+}
+
+stage_missing_resolve() { # NAME —— 对应能力已就绪，从清单移除
+  [ "$DRY" = "1" ] && return 0
+  _sm_n="$1"
+  [ -n "$_sm_n" ] || return 0
+  _sm_keep=$(hs_stage_get MISSING "" | tr ';' '\n' | while IFS= read -r _e || [ -n "$_e" ]; do
+    [ -n "$_e" ] || continue
+    [ "${_e%%|*}" = "$_sm_n" ] && continue
+    printf '%s\n' "$_e"
+  done)
+  hs_stage_set MISSING "$(printf '%s\n' "$_sm_keep" | awk 'NF { s = (s == "" ? $0 : s ";" $0) } END { print s }')"
+}
+
+stage_missing_json() { # -> [{"name":"...","reason":"..."},...]
+  _sm_out=$(hs_stage_get MISSING "" | tr ';' '\n' | while IFS= read -r _e || [ -n "$_e" ]; do
+    [ -n "$_e" ] || continue
+    _sn=${_e%%|*}; _sr=${_e#*|}
+    [ -n "$_sr" ] || _sr="缺失"
+    printf '{"name":"%s","reason":"%s"},' "$(hs_json_safe "$_sn")" "$(hs_json_safe "$_sr")"
+  done)
+  printf '[%s]' "${_sm_out%,}"
+}
+
+stage_id_field() { # ID FIELDNO（3=kind 4=modid 5=pkg 6=ver）
+  _st_fno="$2"
+  while IFS='|' read -r id name kind modid pkg ver url sha note flags; do
+    case "$id" in ''|'#'*) continue ;; esac
+    [ "$id" = "$1" ] || continue
+    case "$_st_fno" in
+      3) printf '%s' "$kind" ;; 4) printf '%s' "$modid" ;;
+      5) printf '%s' "$pkg"  ;; 6) printf '%s' "$ver" ;;
+    esac
+    return 0
+  done < "$CAT"
+  return 1
+}
+
+stage_install() { # ID —— 幂等安装，受 S1 门禁约束
+  _st_id="$1"
+  if zygisk_class "$_st_id" && [ "$(hs_stage_gate)" = "blocked" ]; then
+    stage_step "install:$_st_id" skip "S1 门禁已关闭 (FAILED_AT=$(hs_stage_get FAILED_AT S1))：zygisk 类安装全部中止"
+    return 3
+  fi
+  if [ "$DRY" = "1" ]; then
+    stage_step "install:$_st_id" skip "dry-run：不下载不刷入 (catalog $(stage_id_field "$_st_id" 6))"
+    return 0
+  fi
+  _st_rc=0
+  do_install "$_st_id" || _st_rc=$?
+  case "$_st_rc" in
+    0) stage_step "install:$_st_id" ok "已就位 ($(stage_id_field "$_st_id" 6))" ;;
+    2) stage_step "install:$_st_id" skip "catalog 标记 manual，需人工置备" ;;
+    3) stage_step "install:$_st_id" skip "被 S1 门禁拦截" ;;
+    *) stage_step "install:$_st_id" fail "投递/刷入失败 (详见 $HS_BASE/logs/deps.log)" ;;
+  esac
+  return "$_st_rc"
+}
+
+stage_backup() { # FILE —— 首次备份，已有 .hidesu-bak 不覆盖
+  # 步骤名用绝对路径：不同目录的同名文件（playintegrityfix/pif.json 与 pif.json）不会串
+  _st_bf="$1"
+  if [ ! -f "$_st_bf" ]; then stage_step "backup:$_st_bf" ok "不存在，无需备份"; return 0; fi
+  if [ "$DRY" = "1" ]; then stage_step "backup:$_st_bf" skip "dry-run：将备份为 $_st_bf.hidesu-bak"; return 0; fi
+  hs_backup_file "$_st_bf"
+  case $? in
+    0) stage_step "backup:$_st_bf" ok "$_st_bf.hidesu-bak" ;;
+    1) stage_step "backup:$_st_bf" ok "已有备份（不覆盖）" ;;
+    *) stage_step "backup:$_st_bf" fail "备份失败" ;;
+  esac
+}
+
+stage_hma_dir() { # 已初始化的 HMA-OSS 配置目录（HMA_GLOB 可覆盖，沙箱/离线验证用，与 hmafeed 同口径）
+  for _st_hd in ${HMA_GLOB:-/data/misc/hide_my_applist_*}; do
+    [ -d "$_st_hd" ] || continue
+    [ -f "$_st_hd/config.json" ] || continue
+    printf '%s' "$_st_hd"; return 0
+  done
+  return 1
+}
+
+stage_hma_pkg() { # HMA-OSS 管理器包名（HMA_PKG 可覆盖，与 hmafeed 同口径）
+  [ -n "${HMA_PKG:-}" ] && { printf '%s' "$HMA_PKG"; return 0; }
+  for _st_hp in org.frknkrc44.hma_oss com.tsng.hidemyapplist; do
+    hs_pkg_installed "$_st_hp" && { printf '%s' "$_st_hp"; return 0; }
+  done
+  _st_hq=$(pm list packages 2>/dev/null | sed 's/^package://' | grep -iE 'hma_oss|hidemyapp' | head -1)
+  [ -n "$_st_hq" ] && printf '%s' "$_st_hq"
+}
+
+stage_fg_loaded() { hs_dmesg 2>/dev/null | grep -q 'fgetpriority: init: ok'; }
+
+stage_targets_write() { # TrickyStore target.txt —— 幂等追加（实现见 bin/tsfeed targets）
+  _st_to=""
+  if [ "$DRY" = "1" ]; then
+    _st_to=$(sh "$BIN/tsfeed" targets --dry-run 2>&1 | head -1)
+  else
+    _st_to=$(sh "$BIN/tsfeed" targets 2>&1 | tail -1)
+  fi
+  case "$_st_to" in
+    完成*|已是最新*|dry-run*) stage_step target ok "$_st_to" ;;
+    未安装*|TrickyStore*)     stage_step target skip "$_st_to" ;;
+    *)                        stage_step target fail "$_st_to" ;;
+  esac
+}
+
+# ---------------------------------------------------------------- S0 探测与备份
+stage_s0() {
+  hs_stage_init
+  _st_kmi=$(hs_kmi)
+  if [ -n "$_st_kmi" ]; then
+    [ "$DRY" = "1" ] || hs_stage_set KMI "$_st_kmi"
+    if [ -f "$MODDIR/ko/$_st_kmi""_arm64_fgetpriority.ko" ]; then
+      stage_step kmi ok "$_st_kmi (ko 已内置)"
+    else
+      stage_step kmi warn "$_st_kmi (无内置 ko，S4 将跳过)"
+    fi
+  else
+    stage_step kmi warn "uname -r 无法解析 KMI：$(uname -r 2>/dev/null)"
+  fi
+  stage_step env ok "$(hs_env_type) / ksu $(hs_ksu_ver) / android $(hs_android) / $(uname -m 2>/dev/null)"
+  if hs_susfs_present; then
+    stage_step susfs ok "$(hs_susfs_ver)"
+  else
+    stage_step susfs warn "SUSFS 不可用：路径遮蔽降级为普通挂载隔离"
+  fi
+  _st_zs=$(hs_zygisk_state)
+  case "$_st_zs" in
+    live) stage_step zygisk ok "已注入（live）" ;;
+    *)    stage_step zygisk warn "当前 $_st_zs (留待 S1 处理)" ;;
+  esac
+  for _st_bf in $(ls /data/misc/hide_my_applist_*/config.json 2>/dev/null); do
+    stage_backup "$_st_bf"
+  done
+  for _st_bf in /data/adb/tricky_store/target.txt /data/adb/tricky_store/keybox.xml \
+                /data/adb/modules/playintegrityfix/pif.json /data/adb/pif.json; do
+    stage_backup "$_st_bf"
+  done
+  if [ "$DRY" != "1" ]; then
+    if [ "$(hs_stage_rank "$(hs_stage_current)")" -lt "$(hs_stage_rank S0)" ]; then hs_stage_done S0; fi
+  fi
+  return 0
+}
+
+# ---------------------------------------------------------------- S1 Zygisk 基座
+stage_s1() {
+  hs_stage_init
+  _st_zs=$(hs_zygisk_state)
+  if [ "$_st_zs" = "live" ]; then
+    stage_step verify ok "Zygisk 已注入（live）"
+    if [ "$DRY" != "1" ]; then
+      hs_stage_set ZYGISK_GATE open
+      [ "$(hs_stage_get PENDING_STAGE "")" = "S1" ] && hs_stage_clear_reboot
+      hs_stage_clear_fail
+      if [ "$(hs_stage_rank "$(hs_stage_current)")" -lt "$(hs_stage_rank S1)" ]; then hs_stage_done S1; fi
+    fi
+    return 0
+  fi
+
+  stage_step state warn "Zygisk 未注入：$_st_zs"
+  stage_install zygisk-next
+
+  if [ "$(hs_stage_get PENDING_STAGE "")" = "S1" ] && [ "$(hs_stage_reboot_seen)" = "1" ]; then
+    stage_step verify fail "重启 #1 后仍无 zygisk 注入"
+    if [ "$DRY" != "1" ]; then
+      hs_stage_fail S1 "重启 #1 后 Zygisk 仍未注入"
+      hs_stage_set ZYGISK_GATE blocked
+    fi
+    ST_HARD=1
+    return 0
+  fi
+
+  _st_ins=0
+  hs_mod_installed zygisksu && _st_ins=1
+  hs_mod_installed zygisk-next && _st_ins=1
+  if [ "$_st_ins" = "0" ]; then
+    stage_step verify fail "Zygisk Next 未安装，注入基座缺失"
+    if [ "$DRY" != "1" ]; then
+      hs_stage_fail S1 "Zygisk Next 未安装"
+      hs_stage_set ZYGISK_GATE blocked
+    fi
+    ST_HARD=1
+    return 0
+  fi
+
+  stage_step verify reboot_required "Zygisk Next 已装但未注入，需重启 #1 后重跑 S1"
+  if [ "$DRY" = "1" ] || hs_stage_mark_reboot S1; then
+    :   # 正常置位（t4 预算桶未熔断）
+  else
+    stage_step verify fail "重启 #1 被同阶段熔断拦截（FAILED_AT=$(hs_stage_get FAILED_AT -)），停机"
+  fi
+  return 0
+}
+
+# ---------------------------------------------------------------- S2 证明链
+stage_s2() {
+  hs_stage_init
+  _st_s2_pend=0   # D-12：gate=need-reboot 时置 1，步骤 5-6 继续执行，末尾统一置 PENDING_REBOOT 收尾
+  [ "$(hs_stage_gate)" = "blocked" ] && stage_step gate warn "S1 门禁关闭：本阶段 zygisk 类组件（PIF）将跳过"
+
+  # TrickyStore 是否在本次执行前就已安装 —— 决定「缺 keybox」是「刚装待重启」还是「真缺失」
+  _st_ts_pre=0
+  hs_mod_installed tricky_store && _st_ts_pre=1
+
+  stage_install tricky-store
+
+  # ① 停用标记：TrickyStore 只认 disable 文件判「停用」，删除即启用；删完必须重启才会加载
+  _st_ts_just_en=0
+  if [ "$DRY" != "1" ]; then
+    case "$(sh "$BIN/tsfeed" json 2>/dev/null)" in
+      *'"enabled":0'*) _st_ts_just_en=1 ;;
+    esac
+  fi
+  if [ "$DRY" = "1" ]; then
+    stage_step ts_enable skip "dry-run：tsfeed enable（有 disable 标记则删除，删除后需重启）"
+  else
+    _st_en_out=$(sh "$BIN/tsfeed" enable 2>&1 | tail -1)
+    case "$_st_en_out" in
+      启用*|已启用*) stage_step ts_enable ok "$_st_en_out" ;;
+      *)             stage_step ts_enable warn "$_st_en_out" ;;
+    esac
+  fi
+
+  # ② keybox 门禁：ok / 刚装刚启用待重启 / 早已就位却缺失（F2：跳 TEESim 标 partial 不中断）
+  if [ "$DRY" = "1" ]; then
+    stage_step keybox skip "dry-run：tsfeed gate --pre-installed $_st_ts_pre --just-enabled $_st_ts_just_en"
+  else
+    _st_gate=$(sh "$BIN/tsfeed" gate --pre-installed "$_st_ts_pre" --just-enabled "$_st_ts_just_en" 2>/dev/null | tail -1)
+    case "$_st_gate" in
+      keybox-ok)
+        stage_step keybox ok "$(sh "$BIN/tsfeed" keybox 2>&1 | tail -1)"
+        hs_stage_set S2_KEYBOX ok
+        hs_stage_set S2_PARTIAL 0
+        hs_stage_set S2_PARTIAL_REASON ""
+        if [ "$(hs_stage_get PENDING_STAGE "")" = "S2" ] && [ "$(hs_stage_reboot_seen)" = "1" ]; then
+          hs_stage_clear_reboot
+          stage_step verify ok "重启 #2 完成，keybox 已生成"
+        fi ;;
+      ts-missing)
+        stage_step keybox skip "TrickyStore 未安装，keybox 无从生成（余下步骤按 F2 继续）"
+        hs_stage_set S2_KEYBOX ts-missing ;;
+      need-reboot)
+        if [ "$_st_ts_just_en" = "1" ]; then
+          stage_step keybox reboot_required "已删除 disable 标记启用 TrickyStore，需重启 #2 后才能生成 keybox.xml"
+        else
+          stage_step keybox reboot_required "TrickyStore 刚装好，需重启 #2 后生成 keybox.xml"
+        fi
+        hs_stage_set S2_KEYBOX pending
+        _st_s2_pend=1 ;;   # D-12：不提前 return，步骤 5-6（装 PIF/piffeed/targets）继续执行，末尾收尾
+      *)
+        # K：partial 现在覆盖「无 keybox」与「keybox 在但未命中白名单（软件 keybox）」两种可疑态
+        _st_kbst=$(sh "$BIN/tsfeed" json 2>/dev/null | sed -n 's/.*"keybox_state":"\([a-z]*\)".*/\1/p' | head -1)
+        case "$_st_kbst" in
+          soft)
+            stage_step keybox fail "keybox sha256 未命中白名单 —— 正在使用软件 keybox（K 门禁降级 partial，F2 继续不装 TEESim）"
+            hs_stage_set S2_PARTIAL_REASON "软件 keybox（未命中 sha256 白名单）" ;;
+          *)
+            stage_step keybox fail "TrickyStore 已就位但仍无可信 keybox：按 F2 跳过 TEESim（S2_PARTIAL，其余步骤继续）"
+            hs_stage_set S2_PARTIAL_REASON "keybox missing" ;;
+        esac
+        hs_stage_set S2_KEYBOX partial
+        hs_stage_set S2_PARTIAL 1
+        # 已经等过一次重启仍无 keybox：清掉待重启标记，避免流水线一直卡在「等重启」
+        if [ "$(hs_stage_get PENDING_STAGE "")" = "S2" ] && [ "$(hs_stage_reboot_seen)" = "1" ]; then
+          hs_stage_clear_reboot
+        fi ;;
+    esac
+  fi
+
+  # ③ TEESim 只在 keybox 就位时安装（island adopt 依赖 TrickyStore 生成的 keybox）；
+  #    装成功后 teesimfeed apps 注入 TARGETS+检测器（D-03，契约②）
+  if [ "$DRY" = "1" ]; then
+    stage_step "install:teesimulator" skip "dry-run：仅当 keybox 就位时安装"
+    stage_step teesim_apps skip "dry-run：teesimfeed apps"
+  elif [ "$(hs_stage_get S2_KEYBOX missing)" = "ok" ]; then
+    _st_te_rc=0
+    stage_install teesimulator || _st_te_rc=$?
+    if [ "$_st_te_rc" != "0" ]; then
+      stage_step teesim_apps skip "TEESim 未就位，跳过 apps 注入（F2）"
+    elif [ ! -f "$BIN/teesimfeed" ]; then
+      stage_step teesim_apps skip "teesimfeed 未就位（F2：跳过不中断）"
+    else
+      _st_tfa=$(sh "$BIN/teesimfeed" apps 2>&1 | tail -1)
+      case "$_st_tfa" in
+        完成*|已是最新*|skip*) stage_step teesim_apps ok "$_st_tfa" ;;
+        *)                     stage_step teesim_apps fail "$_st_tfa" ;;
+      esac
+    fi
+  else
+    if [ "$_st_s2_pend" = "1" ]; then
+      stage_step "install:teesimulator" skip "keybox 待重启 #2 生成，TEESim 稍后复核（D-12：步骤 5-6 继续执行）"
+    elif [ "$_st_kbst" = "soft" ]; then
+      stage_step "install:teesimulator" skip "软件 keybox（未命中白名单），跳过 TEESim（F2：S2_PARTIAL 不中断）"
+    else
+      stage_step "install:teesimulator" skip "无 keybox，TEESim 的 adopt 必然失败（F2：跳过不中断）"
+    fi
+  fi
+
+  stage_install pif
+
+  # PIF 指纹注入（决策 E2）：自定义 config/pif.json 优先，否则模块内置默认（按设备属性展开）
+  if [ "$DRY" = "1" ]; then
+    stage_step pif_fingerprint skip "dry-run：piffeed apply"
+  else
+    _st_pf=$(sh "$BIN/piffeed" apply 2>&1 | tail -1)
+    case "$_st_pf" in
+      完成*) stage_step pif_fingerprint ok "$_st_pf" ;;
+      *)     stage_step pif_fingerprint warn "$_st_pf" ;;
+    esac
+  fi
+
+  stage_targets_write
+
+  # D-12：need-reboot 时步骤 5-6（装 PIF/piffeed apply/tsfeed targets）已执行完，此处统一收尾；
+  # resume 后重跑 S2 复核 keybox 的逻辑不变
+  if [ "$_st_s2_pend" = "1" ]; then
+    if [ "$DRY" = "1" ] || hs_stage_mark_reboot S2; then
+      stage_step reboot reboot_required "PIF/piffeed/targets 已执行，置 PENDING_REBOOT/PENDING_STAGE=S2 等重启 #2 复核 keybox"
+    else
+      stage_step reboot fail "重启 #2 被同阶段熔断拦截（FAILED_AT=$(hs_stage_get FAILED_AT -)），停机"
+    fi
+    return 0
+  fi
+
+  stage_step reboot ok "证明链待重启生效：已登记 PENDING_PROOF_REBOOT，S3 结束时补偿重启真实发生（t4 方案 A）"
+  # t4 方案 A（悬空重启 #3 修复）：显式登记证明链待重启标记（独立于普通 PENDING_REBOOT）。
+  # v3.0.0 假设「S3 的重启 #3 一并覆盖」但 S3 从不重启 → PIF/piffeed/targets 永久停留
+  # 「待重启生效」。现在 S3 结束时消费该标记并真实置位 PENDING_REBOOT（见 stage_s3 末尾）。
+  [ "$DRY" = "1" ] || hs_stage_set PENDING_PROOF_REBOOT 1
+  if [ "$DRY" != "1" ]; then
+    if [ "$(hs_stage_rank "$(hs_stage_current)")" -lt "$(hs_stage_rank S2)" ]; then hs_stage_done S2; fi
+  fi
+  return 0
+}
+
+# ---------------------------------------------------------------- S3 应用列表隔离
+stage_s3() {
+  hs_stage_init
+  [ "$(hs_stage_gate)" = "blocked" ] && stage_step gate warn "S1 门禁关闭：HMA-OSS zygisk 安装将跳过"
+
+  stage_install hma-oss-zygisk
+
+  _st_hma_ok=0
+  hs_mod_installed hma_oss_zygisk && _st_hma_ok=1
+  [ -d /data/adb/modules/hma_oss_zygisk ] && _st_hma_ok=1
+
+  if [ "$_st_hma_ok" = "0" ]; then
+    stage_step reboot skip "HMA-OSS 模块未安装，跳过重启等待（余下步骤按 F2 继续）"
+  elif [ "$(hs_zygisk_live)" = "1" ]; then
+    stage_step reboot ok "Zygisk 已生效，无需额外重启"
+  elif [ "$(hs_stage_get PENDING_STAGE "")" = "S3" ] && [ "$(hs_stage_reboot_seen)" = "1" ]; then
+    stage_step reboot warn "重启后 Zygisk 仍未注入，HMA 后端可能不加载（继续配置）"
+  else
+    if [ "$DRY" = "1" ] || hs_stage_mark_reboot S3; then
+      stage_step reboot reboot_required "HMA-OSS 后端需重启后加载，重启 #3 后重跑 S3"
+    else
+      stage_step reboot fail "重启 #3 被同阶段熔断拦截（FAILED_AT=$(hs_stage_get FAILED_AT -)），停机"
+    fi
+    return 0
+  fi
+
+  # ---- PB-03 方案 C：锚点序列（svc 目录 + app 进程 → 骨架 → 等 app 首写）----
+  # 取代 v3.0.0 的「am start → 轮询 config.json 30s」：app 只在首次配置迁移时落盘
+  # （M0 实测 14:22:48，晚于 30s 窗口 → launch fail → blacklist/scope 级联 skip → scope 空）。
+  _st_hd=$(stage_hma_dir)
+  if [ -n "$_st_hd" ]; then
+    stage_step launch ok "配置已就绪：${_st_hd}（config.json 在，跳过锚点等待）"
+    stage_missing_resolve hma-config
+  elif [ "$DRY" = "1" ]; then
+    stage_step launch skip "dry-run：hmafeed prepare（svc+app 双锚点 → 骨架 → 等 app 首写 ≤90s）"
+  else
+    _st_pp=$(sh "$BIN/hmafeed" prepare 2>&1); _st_prc=$?
+    _st_po=$(printf '%s\n' "$_st_pp" | grep '^完成' | head -1)
+    [ -n "$_st_po" ] || _st_po=$(printf '%s\n' "$_st_pp" | tail -1)
+    if [ "$_st_prc" = "0" ]; then
+      stage_step launch ok "$_st_po"
+      stage_missing_resolve hma-config
+    else
+      stage_step launch fail "$_st_po"
+      stage_missing_add hma-config "$_st_po"
+    fi
+    _st_hd=$(stage_hma_dir)
+  fi
+
+  # hmafeed 的输出是「明细 → 提示 → 完成」三段，文案会变；成败一律看退出码，
+  # 「完成：…」只用来当摘要（找不到就退回末行）。
+  _st_hma_out="$HS_BASE/logs/hmafeed_stage.out"
+  mkdir -p "$HS_BASE/logs" 2>/dev/null
+  _st_inj=0
+  if [ -n "$_st_hd" ] && [ -f "$_st_hd/config.json" ]; then
+    if [ "$DRY" = "1" ]; then
+      stage_step blacklist skip "dry-run：hmafeed apply"
+    elif sh "$BIN/hmafeed" apply > "$_st_hma_out" 2>&1; then
+      _st_ho=$(grep '^完成' "$_st_hma_out" 2>/dev/null | head -1)
+      [ -n "$_st_ho" ] || _st_ho=$(tail -1 "$_st_hma_out")
+      stage_step blacklist ok "$_st_ho"
+      stage_missing_resolve hma-blacklist
+      _st_inj=1
+    else
+      stage_step blacklist fail "$(tail -1 "$_st_hma_out")"
+      stage_missing_add hma-blacklist "$(tail -1 "$_st_hma_out")"
+    fi
+  else
+    stage_step blacklist skip "HMA 配置未初始化"
+    stage_missing_add hma-blacklist "HMA 配置未初始化（级联跳过）"
+  fi
+
+  if grep -qE '^[[:space:]]*scope\)' "$BIN/hmafeed" 2>/dev/null; then
+    if [ -n "$_st_hd" ] && [ -f "$_st_hd/config.json" ]; then
+      if [ "$DRY" = "1" ]; then
+        stage_step scope skip "dry-run：hmafeed scope"
+      elif sh "$BIN/hmafeed" scope > "$_st_hma_out" 2>&1; then
+        _st_hs=$(grep '^完成' "$_st_hma_out" 2>/dev/null | head -1)
+        [ -n "$_st_hs" ] || _st_hs=$(tail -1 "$_st_hma_out")
+        stage_step scope ok "$_st_hs"
+        stage_missing_resolve hma-scope
+        _st_inj=1
+      else
+        stage_step scope fail "$(tail -1 "$_st_hma_out")"
+        stage_missing_add hma-scope "$(tail -1 "$_st_hma_out")"
+      fi
+    else
+      stage_step scope skip "HMA 配置未初始化"
+      stage_missing_add hma-scope "HMA 配置未初始化（级联跳过）"
+    fi
+  else
+    stage_step scope skip "hmafeed 尚无 scope 子命令（T5 未落地，能力探测已就绪）"
+  fi
+
+  # ---- 发现 B：注入持久校验（HMA_PERSIST_DELAY 默认 3s 复查；丢失受控重放一次 apply+scope）----
+  if [ "$DRY" = "1" ]; then
+    [ -n "$_st_hd" ] && [ -f "$_st_hd/config.json" ] && stage_step persist skip "dry-run：hmafeed persist（3s 后复查注入持久性）"
+  elif [ "$_st_inj" = "1" ] && [ -n "$_st_hd" ] && [ -f "$_st_hd/config.json" ]; then
+    sh "$BIN/hmafeed" persist > "$_st_hma_out" 2>&1; _st_prc=$?
+    _st_pr=$(tail -1 "$_st_hma_out" 2>/dev/null)
+    if [ "$_st_prc" = "0" ]; then
+      stage_step persist ok "$_st_pr"
+      stage_missing_resolve hma-persist
+    else
+      stage_step persist warn "复查发现注入丢失，受控重放 apply+scope 一次（${_st_pr}）"
+      sh "$BIN/hmafeed" apply > "$_st_hma_out" 2>&1
+      sh "$BIN/hmafeed" scope > "$_st_hma_out" 2>&1
+      sh "$BIN/hmafeed" persist > "$_st_hma_out" 2>&1; _st_prc2=$?
+      _st_pr2=$(tail -1 "$_st_hma_out" 2>/dev/null)
+      if [ "$_st_prc2" = "0" ]; then
+        stage_step persist ok "$_st_pr2"
+        stage_missing_resolve hma-persist
+      else
+        stage_step persist fail "$_st_pr2"
+        stage_missing_add hma-persist "$_st_pr2"
+      fi
+    fi
+  fi
+
+  if [ -n "$_st_hd" ] && [ -f "$_st_hd/config.json" ]; then
+    if [ "$DRY" = "1" ]; then
+      stage_step perms skip "dry-run：chown system:system + chmod 600"
+    else
+      chown system:system "$_st_hd/config.json" 2>/dev/null
+      chmod 600 "$_st_hd/config.json" 2>/dev/null
+      stage_step perms ok "$(ls -l "$_st_hd/config.json" 2>/dev/null | awk '{print $1" "$3":"$4}')"
+    fi
+  fi
+
+  # ---- t4 方案 A：S2 证明链补偿重启消费（悬空重启 #3 修复核心）----
+  # S2 partial 出口登记的 PENDING_PROOF_REBOOT 在此消费：真实置位 PENDING_REBOOT +
+  # PENDING_STAGE=S4（补偿重启落在 S3 之后、S4/S5 之前，resume 至 S4 继续跑完流水线），
+  # 确保重启 #3 真实发生一次，PIF/piffeed/targets 的修改不再永久停留「待重启生效」。
+  if [ "$DRY" != "1" ] && [ "$(hs_stage_get PENDING_PROOF_REBOOT 0)" = "1" ]; then
+    hs_stage_set PENDING_PROOF_REBOOT 0
+    hs_stage_set PROOF_REBOOT_AT "$(date +%s)"
+    if hs_stage_mark_reboot S4; then
+      stage_step reboot reboot_required "证明链补偿：S2 登记的待重启生效在此真实发生（重启后 resume 至 S4/S5）"
+    else
+      stage_step reboot fail "证明链补偿重启被同阶段熔断拦截（FAILED_AT=$(hs_stage_get FAILED_AT -)）"
+    fi
+  fi
+
+  if [ "$DRY" != "1" ]; then
+    if [ "$(hs_stage_rank "$(hs_stage_current)")" -lt "$(hs_stage_rank S3)" ]; then hs_stage_done S3; fi
+  fi
+  return 0
+}
+
+# ---------------------------------------------------------------- S4 内核补丁
+stage_s4() {
+  hs_stage_init
+  _st_kmi=$(hs_kmi)
+  [ -n "$_st_kmi" ] || _st_kmi=未知
+
+  # ---- t4c：优先使用官方 fgetpriority 模块（catalog 依赖项）----
+  # 理由（真机实证）：官方 service.sh 会临时放开 kptr_restrict 取 kallsyms_lookup_name 地址、
+  # 先 rmmod 再 insmod 并传 kallsyms_lookup_name_fn=，加载路径比裸 ksud insmod 更完整；
+  # 且独立模块由 KSU 在 late_start 每次开机自加载，不会被本模块的 resume-exit 跳过。
+  _st_fgp=$(ls -d /data/adb/modules/fgetpriority 2>/dev/null | head -1)
+  if [ -z "$_st_fgp" ]; then
+    if [ "$DRY" = "1" ]; then
+      stage_step install:fgetpriority skip "dry-run：depfetch install fgetpriority"
+    else
+      _st_fgi=$(sh "$BIN/depfetch" install fgetpriority 2>&1 | tail -1)
+      case "$_st_fgi" in
+        *成功*|*已安装*|*就位*|*跳过*) stage_step install:fgetpriority ok "$_st_fgi" ;;
+        *)                             stage_step install:fgetpriority warn "$_st_fgi" ;;
+      esac
+      _st_fgp=$(ls -d /data/adb/modules/fgetpriority 2>/dev/null | head -1)
+    fi
+  else
+    stage_step install:fgetpriority ok "已就位"
+  fi
+
+  if [ -n "$_st_fgp" ] && [ -f "$_st_fgp/service.sh" ]; then
+    if [ "$DRY" = "1" ]; then
+      stage_step load skip "dry-run：sh $_st_fgp/service.sh"
+    else
+      sh "$_st_fgp/service.sh" >/dev/null 2>&1
+      if lsmod 2>/dev/null | grep -q '^fgetpriority'; then
+        stage_step load ok "官方模块 service.sh 加载成功（kallsyms 参数 + 热重载）"
+        stage_step dmesg ok "fgetpriority 已加载（lsmod 确认）"
+        [ "$DRY" = "1" ] || hs_stage_set FG_STATE loaded
+        if [ "$DRY" != "1" ]; then
+          if [ "$(hs_stage_rank "$(hs_stage_current)")" -lt "$(hs_stage_rank S4)" ]; then hs_stage_done S4; fi
+        fi
+        return 0
+      fi
+      stage_step load warn "官方模块已装但 service.sh 未加载成功，回落内置 ko"
+    fi
+  fi
+
+  # ---- 回落：内置 ko（官方模块装不上/加载失败时）----
+  _st_ko="$MODDIR/ko/$_st_kmi""_arm64_fgetpriority.ko"
+  if [ "$_st_kmi" = "未知" ] || [ ! -f "$_st_ko" ]; then
+    stage_step ko skip "当前 KMI ($_st_kmi) 无内置 fgetpriority.ko"
+    [ "$DRY" = "1" ] || hs_stage_set FG_STATE unsupported
+    return 0
+  fi
+  stage_step ko ok "$(basename "$_st_ko")"
+
+  if stage_fg_loaded; then
+    stage_step load ok "已加载（patch 式挂载，重启前保持）"
+  elif [ "$DRY" = "1" ]; then
+    stage_step load skip "dry-run：ksud insmod $_st_ko"
+  else
+    _st_fgo=$(sh "$BIN/fgprio" load 2>&1 | tail -1)
+    case "$_st_fgo" in
+      *成功*|*已加载*) stage_step load ok "$_st_fgo" ;;
+      *)               stage_step load fail "$_st_fgo" ;;
+    esac
+  fi
+
+  if stage_fg_loaded; then
+    stage_step dmesg ok "fgetpriority: init: ok"
+    [ "$DRY" = "1" ] || hs_stage_set FG_STATE loaded
+  elif [ "$DRY" = "1" ]; then
+    stage_step dmesg skip "dry-run"
+  else
+    stage_step dmesg warn "dmesg 无 init: ok 回执"
+    hs_stage_set FG_STATE unloaded
+  fi
+
+  if grep -q 'bin/fgprio" load' "$MODDIR/service.sh" 2>/dev/null; then
+    stage_step persist ok "service.sh 每次开机重载"
+  else
+    stage_step persist warn "service.sh 未包含 fgprio load（重启后需手动加载）"
+  fi
+
+  if [ "$DRY" != "1" ]; then
+    if [ "$(hs_stage_rank "$(hs_stage_current)")" -lt "$(hs_stage_rank S4)" ]; then hs_stage_done S4; fi
+  fi
+  return 0
+}
+
+# ---------------------------------------------------------------- S5 应用与自检
+stage_s5() {
+  hs_stage_init
+  if [ "$DRY" = "1" ]; then
+    stage_step apply skip "dry-run：hidesu apply"
+    stage_step check skip "dry-run：selfcheck.sh --json"
+    return 0
+  fi
+  _st_ao=$(sh "$BIN/hidesu" apply 2>&1 | tail -1)
+  case "$_st_ao" in
+    OK*) stage_step apply ok "$_st_ao" ;;
+    *)   stage_step apply fail "$_st_ao" ;;
+  esac
+  _st_j=$(sh "$BIN/selfcheck.sh" --json 2>/dev/null)
+  _st_sc=$(printf '%s' "$_st_j" | sed -n 's/.*"score":\([0-9][0-9]*\).*/\1/p' | head -1)
+  [ -n "$_st_sc" ] || _st_sc=$(cat "$HS_STATE/score" 2>/dev/null)
+  if [ -n "$_st_sc" ]; then
+    stage_step check ok "评分 $_st_sc/100（root 视角，最终裁决以检测器实测为准）"
+    hs_stage_set SCORE "$_st_sc"
+  else
+    stage_step check warn "自检未产出评分"
+  fi
+  hs_state_set APPLIED_TS "$(date +%s)"
+  if [ "$(hs_stage_rank "$(hs_stage_current)")" -lt "$(hs_stage_rank S5)" ]; then hs_stage_done S5; fi
+  return 0
+}
+
+# ---------------------------------------------------------------- 结果与调度
+stage_state_json() {
+  printf '{"stage":"%s","next":"%s","pending_reboot":%s,"pending_stage":"%s","failed_at":"%s","zygisk_gate":"%s","kmi":"%s","score":"%s","s2_partial":%s,"s2_keybox":"%s"}' \
+    "$(hs_stage_current)" "$(hs_stage_next "$(hs_stage_current)")" \
+    "$([ "$(hs_stage_get PENDING_REBOOT 0)" = "1" ] && echo 1 || echo 0)" \
+    "$(hs_stage_get PENDING_STAGE "")" "$(hs_stage_get FAILED_AT "")" \
+    "$(hs_stage_gate)" "$(hs_stage_get KMI "")" "$(hs_stage_get SCORE "")" \
+    "$([ "$(hs_stage_get S2_PARTIAL 0)" = "1" ] && echo 1 || echo 0)" "$(hs_stage_get S2_KEYBOX "")"
+}
+
+stage_result_next() { # STAGE STATUS
+  case "$2" in
+    reboot_required|failed) printf '%s' "$1" ;;
+    *) case "$1" in
+         S0) printf S1 ;; S1) printf S2 ;; S2) printf S3 ;;
+         S3) printf S4 ;; S4) printf S5 ;; *) printf DONE ;;
+       esac ;;
+  esac
+}
+
+stage_finish() { # STAGE —— 汇总状态、落库、输出单行 JSON
+  _st_fs="$1"
+  _st_stat=done
+  [ -n "$ST_FAILS" ] && _st_stat=partial
+  [ "$ST_HARD" = "1" ] && _st_stat=failed
+  if [ "$_st_stat" = "done" ] && [ -n "$ST_SKIPS" ] && [ "$DRY" != "1" ]; then _st_stat=partial; fi
+  if [ "$ST_REBOOT" = "1" ] && [ "$_st_stat" != "failed" ]; then _st_stat=reboot_required; fi
+
+  if [ "$DRY" != "1" ]; then
+    case "$_st_stat" in
+      done|partial)
+        if [ "$(hs_stage_rank "$(hs_stage_current)")" -lt "$(hs_stage_rank "$_st_fs")" ]; then hs_stage_done "$_st_fs"; fi
+        hs_stage_set STAGE_STATUS "$_st_stat"
+        ;;
+    esac
+  fi
+
+  _st_ok=true; [ "$_st_stat" = failed ] && _st_ok=false
+  _st_out=$(printf '{"ok":%s,"stage":"%s","status":"%s","dry_run":%s,"next":"%s","failed":"%s","skipped":"%s","missing":%s,"steps":[%s],"state":%s,"ts":%s}' \
+    "$_st_ok" "$_st_fs" "$_st_stat" \
+    "$([ "$DRY" = "1" ] && echo true || echo false)" \
+    "$(stage_result_next "$_st_fs" "$_st_stat")" \
+    "$(printf '%s' "$ST_FAILS" | sed 's/^ *//')" \
+    "$(printf '%s' "$ST_SKIPS" | sed 's/^ *//')" \
+    "$(stage_missing_json)" \
+    "$ST_STEPS" "$(stage_state_json)" "$(date +%s)")
+  [ "$DRY" = "1" ] || printf '%s\n' "$_st_out" > "$STAGE_LAST" 2>/dev/null
+  hs_log info "===== stage $_st_fs 结束: $_st_stat (next=$(stage_result_next "$_st_fs" "$_st_stat")) ====="
+  printf '%s\n' "$_st_out"
+}
+
+stage_run() { # STAGE
+  _st_want="$1"
+  case "$_st_want" in
+    S0|S1|S2|S3|S4|S5) ;;
+    *) echo "usage: depfetch stage <S0..S5> [--dry-run]"; return 2 ;;
+  esac
+  hs_stage_init
+  mkdir -p "$HS_BASE/logs" "$HS_STATE" "$HS_CACHE" 2>/dev/null
+  hs_log info "===== stage $_st_want 开始 (dry_run=$DRY) ====="
+  _st_cur=$(hs_stage_current)
+  _st_cr=$(hs_stage_rank "$_st_cur")
+  _st_wr=$(hs_stage_rank "$_st_want")
+  if [ "$_st_cr" -ge 0 ] && [ "$_st_wr" -gt $((_st_cr + 1)) ]; then
+    stage_step prereq warn "前一阶段未完成 (STAGE=$_st_cur) , 按 F2 继续执行可执行步骤"
+  fi
+  _st_fa=$(hs_stage_get FAILED_AT "")
+  if [ -n "$_st_fa" ] && [ "$_st_want" != "$_st_fa" ]; then
+    stage_step gate warn "存在失败节点 FAILED_AT=$_st_fa (zygisk 门禁=$(hs_stage_gate))"
+  fi
+  case "$_st_want" in
+    S0) stage_s0 ;; S1) stage_s1 ;; S2) stage_s2 ;;
+    S3) stage_s3 ;; S4) stage_s4 ;; S5) stage_s5 ;;
+  esac
+  stage_finish "$_st_want"
+}
+
+stage_status() {
+  hs_stage_init
+  printf '%s\n' "$(stage_state_json)"
+}
+
+stage_reset() {
+  hs_stage_init
+  hs_stage_set STAGE INIT
+  hs_stage_set PENDING_REBOOT 0
+  hs_stage_set PENDING_STAGE ""
+  hs_stage_set PENDING_BOOT ""
+  hs_stage_set FAILED_AT ""
+  hs_stage_set FAILED_REASON ""
+  hs_stage_set ZYGISK_GATE open
+  hs_stage_set STAGE_STATUS ""
+  hs_stage_set LAST_TS "$(date +%s)"
+  echo "reset 完成"
+  stage_status
+}
+
+case "$1" in
+  list)
+    printf '%-16s %-22s %-8s %s\n' ID NAME KIND STATE
+    while IFS='|' read -r id name kind modid pkg ver url sha note flags; do
+      case "$id" in ''|'#'*) continue;; esac
+      # flags=optional 且未装 → STATE 显示 optional（默认不装，不是缺件）
+      case "$flags" in *optional*) opt=1 ;; *) opt=0 ;; esac
+      if [ "$kind" = "manual" ]; then
+        hs_mod_installed "$modid" && st="ok $(hs_mod_version "$modid")" || st="manual"
+      elif [ "$kind" = "module" ]; then
+        hs_mod_installed "$modid" && st="ok $(hs_mod_version "$modid")" || { [ "$opt" = "1" ] && st="optional" || st="missing"; }
+      else
+        hs_pkg_installed "$pkg" && st="ok $(hs_pkg_ver "$pkg")" || st="missing"
+      fi
+      printf '%-16s %-22s %-8s %s\n' "$id" "$name" "$kind" "$st"
+    done < "$CAT"
+    ;;
+  install)
+    shift; [ -z "$1" ] && { echo "usage: depfetch install ID"; exit 1; }
+    _dep_id="$1"
+    # 前台短任务（WebUI 单模块安装）：写者锁重试 1s×30，超时按 busy 退非 0(4)（契约①）；
+    # 行为与 ensure 同一 catalog 读取/幂等/门禁路径（复用 do_install），total=1 单条进度。
+    hs_dep_writer_begin 30 1 || { echo "busy (另一依赖任务执行中，等待 30s 超时)"; exit 4; }
+    _dep_rc=0
+    do_install "$_dep_id" || _dep_rc=$?
+    PG_DONE=$((PG_DONE+1))
+    case "$_dep_rc" in 2|3) hs_dep_fail "$_dep_id" ;; esac
+    hs_dep_writer_end
+    exit "$_dep_rc" ;;
+  ensure-bg)
+    # 后台补齐：子进程 ensure 拿不到写者锁立即按 busy 退出（写入 deps.log），不重试（契约①）
+    mkdir -p "$HS_BASE/logs" 2>/dev/null
+    _log="$HS_BASE/logs/deps.log"
+    ( setsid sh "$0" ensure > "$_log" 2>&1 < /dev/null & ) 2>/dev/null || \
+      ( sh "$0" ensure > "$_log" 2>&1 < /dev/null & )
+    echo "started $_log"
+    ;;
+  ensure)
+    # 预扫 catalog 得 total（进度分母固定，不随执行增长）
+    _total=0
+    while IFS='|' read -r id name kind modid pkg ver url sha note flags; do
+      case "$id" in ''|'#'*) continue;; esac
+      _total=$((_total+1))
+    done < "$CAT"
+    _ok=0; _new=0
+    _res=""
+    # 写者锁：拿不到立即按 busy 退（契约①，ensure/ensure-bg 不重试）
+    hs_dep_writer_begin 0 "$_total" || { echo "busy (另一依赖任务执行中)"; exit 4; }
+    while IFS='|' read -r id name kind modid pkg ver url sha note flags; do
+      case "$id" in ''|'#'*) continue;; esac
+      if [ "$kind" = "module" ]; then
+        if hs_mod_installed "$modid"; then _ok=$((_ok+1)); PG_DONE=$((PG_DONE+1)); hs_progress_emit download "$id"; continue; fi
+      else
+        if hs_pkg_installed "$pkg"; then _ok=$((_ok+1)); PG_DONE=$((PG_DONE+1)); hs_progress_emit download "$id"; continue; fi
+      fi
+      if [ -n "$(equiv_for "$id")" ]; then _ok=$((_ok+1)); PG_DONE=$((PG_DONE+1)); hs_progress_emit download "$id"; continue; fi
+      _dep_rc=0
+      do_install "$id" || _dep_rc=$?
+      PG_DONE=$((PG_DONE+1))
+      if [ "$_dep_rc" = "0" ]; then
+        _ok=$((_ok+1)); _new=$((_new+1))
+      else
+        _res="$_res $id"
+        # rc=1 的失败已在 do_install 内记入 failed 数组；manual(2)/门禁拦截(3) 在此补记
+        case "$_dep_rc" in 2|3) hs_dep_fail "$id" ;; esac
+      fi
+      hs_progress_emit download "$id"         # 本条目处理完毕，推进 done
+    done < "$CAT"
+    if [ -s "$REBOOT_FLAG" ]; then hs_log info "依赖层: 已安装新模块，需要重启生效"; fi
+    if [ -n "$_res" ]; then
+      echo "partial ($_ok/$_total, 失败:$_res)"
+    elif [ "$_ok" -ge "$_total" ]; then
+      echo "on ($_ok/$_total)"
+    else
+      echo "off"
+    fi
+    hs_dep_writer_end
+    ;;
+  stage)
+    shift
+    _st_sub=""
+    for _a in "$@"; do
+      case "$_a" in
+        --dry-run) DRY=1 ;;
+        *) [ -n "$_st_sub" ] || _st_sub="$_a" ;;
+      esac
+    done
+    case "$_st_sub" in
+      ''|-h|--help|help)
+        echo "usage: depfetch stage <S0..S5> [--dry-run]"
+        echo "       depfetch stage status   阶段状态（单行 JSON）"
+        echo "       depfetch stage reset    清零阶段状态" ;;
+      status) stage_status ;;
+      reset)  stage_reset ;;
+      *)      stage_run "$_st_sub" ;;
+    esac
+    ;;
+  missing)
+    # t4 方案 A：F2 缺失清单 CLI——DONE 门禁（stage_run_loop）用它登记/移除缺失项
+    shift
+    case "${1:-}" in
+      add)    shift; stage_missing_add "${1:-}" "${2:-缺失}"; echo "missing add: ${1:-}" ;;
+      resolve) shift; stage_missing_resolve "${1:-}"; echo "missing resolve: ${1:-}" ;;
+      list)   stage_missing_json ;;
+      *) echo "usage: depfetch missing {add NAME [REASON]|resolve NAME|list}" ; exit 1 ;;
+    esac ;;
+  *)
+    echo "usage: depfetch <list|ensure|install ID|stage S0..S5|missing {add|resolve|list}>"
+    ;;
+esac

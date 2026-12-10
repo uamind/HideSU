@@ -1,0 +1,85 @@
+===now===
+Mon Nov 30 10:07:22 CST 2026
+ 10:07:22 up 2 min,  0 users,  load average: 14.23, 7.51, 2.99
+3cea196f-5e11-4fb0-920a-b669dcf59774
+===stage===
+KMI=android15-6.6
+REBOOT_ATTEMPTS_S1=1
+ZYGISK_GATE=open
+FAILED_AT=
+FAILED_REASON=
+REBOOT_ATTEMPTS_S2=1
+REBOOT_LAST_STAGE=S2
+REBOOT_LAST_RANK=2
+REBOOT_COUNT=2
+REBOOT_MODE=soft
+REBOOT_STEPS=soft
+SERVICE_GEN=1796004277.3391
+FAST_BOOT_COUNT=1
+BOOT_LAST_TS=1796004288
+BOOT_LAST_RANK=2
+S2_PARTIAL_REASON=软件 keybox（未命中 sha256 白名单）
+S2_KEYBOX=partial
+S2_PARTIAL=1
+PENDING_PROOF_REBOOT=1
+STAGE=S2
+LAST_TS=1796004344
+STAGE_STATUS=partial
+LAST_RESUME_FROM=S2
+LAST_RESUME_RESULT=partial
+LAST_RESUME_TO=S2
+LAST_RESUME_TS=1796004345
+LAST_RESUME_AT=2026-11-30 10:05:45
+PENDING_REBOOT=0
+PENDING_STAGE=
+PENDING_BOOT=
+PIPELINE_ON=1
+PIPELINE_TO=S5
+===hidesu-log-tail===
+2026-11-30 10:03:59 [info]   [install:pif] 已就位 (v19)
+2026-11-30 10:04:00 [info]   [pif_fingerprint] 完成：PIF 指纹已注入（来源=default）
+2026-11-30 10:04:01 [info]   [target] 完成：target.txt 7 行（新增 2）
+2026-11-30 10:04:01 [warn]   [reboot] 待重启: PIF/piffeed/targets 已执行，置 PENDING_REBOOT/PENDING_STAGE=S2 等重启 #2 复核 keybox
+2026-11-30 10:04:02 [info] ===== stage S2 结束: reboot_required (next=S2) =====
+2026-11-30 10:04:02 [info] 重启: 起点 soft / 降级链 soft>full>force / 单档等待 60 秒
+2026-11-30 10:04:02 [info] 重启: [1] soft -> /data/adb/ksu/bin/ksud soft-reboot
+2026-11-30 10:04:02 [info] 重启: soft 已下发，等待生效 (<= 60 秒)
+2026-11-30 10:04:02 [info] 重启: soft 已生效 (steps=soft)
+2026-11-30 10:04:02 [info] 重启协调: 已下发重启，开机后由 service.sh 续跑 S2
+2026-11-30 10:04:03 [info] post-fs-data: 启动
+2026-11-30 10:04:03 [info] post-fs-data: 属性层已写入
+2026-11-30 10:04:04 [info] selharden: sus_path 新增=0 已存在=11 跳过=7 失败=0 不支持=1 覆盖=11/11 bootconfig=ok open_redirect=off verdict=on
+2026-11-30 10:04:04 [info] post-fs-data: selharden 已提前下发
+2026-11-30 10:04:05 [info] service: 等待开机完成
+2026-11-30 10:04:11 [info] service: boot_completed (等待 30s)
+1970-03-23 06:55:59 [info] post-fs-data: 启动
+1970-03-23 06:55:59 [info] post-fs-data: 属性层已写入
+1970-03-23 06:55:59 [info] selharden: sus_path 新增=0 已存在=11 跳过=7 失败=0 不支持=1 覆盖=11/11 bootconfig=ok open_redirect=off verdict=on
+1970-03-23 06:55:59 [info] post-fs-data: selharden 已提前下发
+2026-11-30 10:04:38 [info] service: 等待开机完成
+2026-11-30 10:04:48 [info] service: boot_completed (等待 50s)
+2026-11-30 10:04:48 [warn] service: 开机间隔偏快且阶段无推进（FAST_BOOT=1/2），观察中
+2026-11-30 10:05:40 [info] stage resume: 续跑 S2 (重启已完成, boot_id 已变)
+2026-11-30 10:05:40 [info] ===== stage S2 开始 (dry_run=0) =====
+2026-11-30 10:05:41 [info] 已安装，跳过: Tricky Store
+2026-11-30 10:05:41 [info]   [install:tricky-store] 已就位 (v1.4.1)
+2026-11-30 10:05:41 [info]   [ts_enable] 已启用：无 disable 标记
+2026-11-30 10:05:41 [warn]   [keybox] 失败: keybox sha256 未命中白名单 —— 正在使用软件 keybox（K 门禁降级 partial，F2 继续不装 TEESim）
+2026-11-30 10:05:42 [info]   [install:teesimulator] 跳过: 软件 keybox（未命中白名单），跳过 TEESim（F2：S2_PARTIAL 不中断）
+2026-11-30 10:05:42 [info] 已安装，跳过: Play Integrity Fork
+2026-11-30 10:05:42 [info]   [install:pif] 已就位 (v19)
+2026-11-30 10:05:44 [info]   [pif_fingerprint] 完成：PIF 指纹已注入（来源=default）
+2026-11-30 10:05:44 [info]   [target] 已是最新：target.txt 7 行（无新增）
+2026-11-30 10:05:44 [info]   [reboot] 证明链待重启生效：已登记 PENDING_PROOF_REBOOT，S3 结束时补偿重启真实发生（t4 方案 A）
+2026-11-30 10:05:45 [info] ===== stage S2 结束: partial (next=S3) =====
+2026-11-30 10:05:45 [info] ===== stage S3 开始 (dry_run=0) =====
+2026-11-30 10:05:45 [info] 已安装，跳过: HMA-OSS Zygisk
+2026-11-30 10:05:45 [info]   [install:hma-oss-zygisk] 已就位 (oss-177)
+2026-11-30 10:05:46 [info]   [reboot] Zygisk 已生效，无需额外重启
+===stage-log===
+===lsmod===
+===conf===
+AUTO_APPLY=1          # 开机自动接管
+STAGE_RESUME=1        # 开机自动续跑被重启中断的阶段（service.sh 用；0=不续跑）
+STAGE_AUTO_CONTINUE=1 # 续跑时按 PIPELINE_TO 继续跑完剩余阶段（一条命令跨重启）
+===FORESNIC_DONE===

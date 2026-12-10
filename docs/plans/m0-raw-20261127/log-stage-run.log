@@ -1,0 +1,27 @@
+阶段流水线: S0 -> S5 (dry_run=0, B1 全自动重启)
+---- 执行 S0 ----
+2026-11-27 14:21:48 [info]   [susfs] v2.4.0
+2026-11-27 14:21:48 [warn]   [zygisk] 当前 pending_reboot (留待 S1 处理)
+2026-11-27 14:21:48 [info]   [backup:/data/adb/tricky_store/target.txt] /data/adb/tricky_store/target.txt.hidesu-bak
+2026-11-27 14:21:48 [info]   [backup:/data/adb/tricky_store/keybox.xml] /data/adb/tricky_store/keybox.xml.hidesu-bak
+2026-11-27 14:21:48 [info]   [backup:/data/adb/modules/playintegrityfix/pif.json] 不存在，无需备份
+2026-11-27 14:21:48 [info]   [backup:/data/adb/pif.json] 不存在，无需备份
+2026-11-27 14:21:48 [info] ===== stage S0 结束: done (next=S1) =====
+{"ok":true,"stage":"S0","status":"done","dry_run":false,"next":"S1","failed":"","skipped":"","steps":[{"name":"kmi","status":"ok","detail":"android15-6.6 (ko 已内置)"},{"name":"env","status":"ok","detail":"kernelsu / ksu ksud 3.4.2-198-g7ccf6147 (uapi: 6) / android 16 / aarch64"},{"name":"susfs","status":"ok","detail":"v2.4.0"},{"name":"zygisk","status":"warn","detail":"当前 pending_reboot (留待 S1 处理)"},{"name":"backup:/data/adb/tricky_store/target.txt","status":"ok","detail":"/data/adb/tricky_store/target.txt.hidesu-bak"},{"name":"backup:/data/adb/tricky_store/keybox.xml","status":"ok","detail":"/data/adb/tricky_store/keybox.xml.hidesu-bak"},{"name":"backup:/data/adb/modules/playintegrityfix/pif.json","status":"ok","detail":"不存在，无需备份"},{"name":"backup:/data/adb/pif.json","status":"ok","detail":"不存在，无需备份"}],"state":{"stage":"S0","next":"S1","pending_reboot":0,"pending_stage":"","failed_at":"","zygisk_gate":"open","kmi":"android15-6.6","score":"","s2_partial":0,"s2_keybox":""},"ts":1795760508}
+   => S0 done
+---- 执行 S1 ----
+2026-11-27 14:21:49 [info] ===== stage S1 开始 (dry_run=0) =====
+2026-11-27 14:21:49 [warn]   [state] Zygisk 未注入：pending_reboot
+2026-11-27 14:21:49 [info] 已安装，跳过: Zygisk Next
+2026-11-27 14:21:49 [info]   [install:zygisk-next] 已就位 (1.5.3)
+2026-11-27 14:21:49 [warn]   [verify] 待重启: Zygisk Next 已装但未注入，需重启 #1 后重跑 S1
+2026-11-27 14:21:49 [info] ===== stage S1 结束: reboot_required (next=S1) =====
+{"ok":true,"stage":"S1","status":"reboot_required","dry_run":false,"next":"S1","failed":"","skipped":"","steps":[{"name":"state","status":"warn","detail":"Zygisk 未注入：pending_reboot"},{"name":"install:zygisk-next","status":"ok","detail":"已就位 (1.5.3)"},{"name":"verify","status":"reboot_required","detail":"Zygisk Next 已装但未注入，需重启 #1 后重跑 S1"}],"state":{"stage":"S0","next":"S1","pending_reboot":1,"pending_stage":"S1","failed_at":"","zygisk_gate":"open","kmi":"android15-6.6","score":"","s2_partial":0,"s2_keybox":""},"ts":1795760509}
+   => S1 reboot_required
+  需要重启（第 1 / 5 次）：soft:/data/adb/ksu/bin/ksud soft-reboot
+2026-11-27 14:21:50 [info] 重启: 起点 soft / 降级链 soft>full>force / 单档等待 10 秒
+2026-11-27 14:21:50 [info] 重启: [1] soft -> /data/adb/ksu/bin/ksud soft-reboot
+2026-11-27 14:21:50 [info] 重启: soft 已下发，等待生效 (<= 10 秒)
+2026-11-27 14:21:50 [info] 重启: soft 已生效 (steps=soft)
+2026-11-27 14:21:50 [info] 重启协调: 已下发重启，开机后由 service.sh 续跑 S1
+阶段流水线结束: 当前 S0 / 下一阶段 S1 / 重启已用 1/5

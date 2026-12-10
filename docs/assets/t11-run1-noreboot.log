@@ -1,0 +1,10 @@
+阶段流水线: S0 -> S5 (dry_run=0, B1 全自动重启)
+---- 执行 S0 ----  => S0 done
+---- 执行 S1 ----  => S1 done
+---- 执行 S2 ----  => S2 done
+---- 执行 S3 ----  => S3 done
+---- 执行 S4 ----  => S4 done
+---- 执行 S5 ----  => S5 done
+阶段流水线结束: 当前 DONE / 下一阶段 DONE / 重启已用 0/5
+START=10:26:56 END=10:27:26 TOTAL=30.2s rc=0
+(注：每个 stage 前有一行 `grep: bad regex ... trailing backslash` —— toybox grep -E 不接受 \{，见报告 §缺陷)

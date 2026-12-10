@@ -1,0 +1,8 @@
+2026-12-01 11:37:15 [info] softreboot: 起点 soft / 降级链 soft / 单档等待 60 秒
+2026-12-01 11:37:15 [info] softreboot: 起点 soft，降级链 soft，单档等待 60 秒
+2026-12-01 11:37:15 [info] 重启: 策略 soft-only / 单档等待 60 秒 / 最多重发 2 次（不降级完整重启）
+2026-12-01 11:37:16 [info] 重启: [1/2] soft -> /data/adb/ksu/bin/ksud soft-reboot
+2026-12-01 11:37:17 [info] 重启: soft 已下发，等待生效 (<= 60 秒)
+2026-12-01 11:37:19 [info] 重启: soft 已生效 (steps=soft)
+2026-12-01 11:37:19 [info] softreboot: 完成 steps=soft mode=soft
+OK softreboot mode=soft steps=soft

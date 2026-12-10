@@ -1,0 +1,393 @@
+#!/system/bin/sh
+###############################################################################
+# HideSU · PIF 指纹注入器（v3.0，决策 E2）
+#
+#   apply [--dry-run]  生成 custom.pif.json 落到 playintegrityfix 模块目录，
+#                      并生成 Play Integrity Fork v19 实际读取的 custom.pif.prop
+#   status             模块 / 指纹来源 / 指纹值 / 文件与模块侧校验状态
+#   source             打印本次会用的来源（custom|default）与路径
+#   default            打印展开后的内置默认指纹 JSON
+#   revert             还原注入前备份（首次注入时留 .hidesu-bak）
+#
+# 指纹两级来源（决策 E2）：
+#   ① $HS_BASE/config/pif.json（用户自定义；json 或 KEY=VALUE 的 prop 均可）
+#   ② 没有自定义 → 模块内置默认 config/pif_default.json
+#      模板里的 {{prop}} 按设备 getprop 展开，默认值与设备自洽，避免「指纹不一致」
+#
+# 环境变量（离线/沙箱验证用，真机默认值不变）：
+#   PIF_DIR       PIF 模块目录（默认 /data/adb/modules/playintegrityfix）
+#   PIF_SRC       用户自定义指纹（默认 $HS_BASE/config/pif.json）
+#   PIF_DEFAULT   内置默认模板（默认 $MODDIR/config/pif_default.json）
+#   PIF_STATE     指纹来源记录（默认 $HS_STATE/pif.conf）
+###############################################################################
+set -u
+
+MODDIR=${0%/*}
+MODDIR=${MODDIR%/bin}
+[ -f "$MODDIR/config/pif_default.json" ] || MODDIR="${PIF_MODDIR:-/data/adb/modules/hidesu_oneshot}"
+for _piflib in "$MODDIR/bin/lib.sh" /data/adb/modules/hidesu_oneshot/bin/lib.sh; do
+  [ -f "$_piflib" ] && { . "$_piflib"; break; }
+done
+
+PIF_DIR="${PIF_DIR:-/data/adb/modules/playintegrityfix}"
+PIF_SRC="${PIF_SRC:-${HS_BASE:-/data/adb/hidesu}/config/pif.json}"
+PIF_DEFAULT_OVR="${PIF_DEFAULT:-}"
+PIF_STATE="${PIF_STATE:-${HS_STATE:-/data/adb/hidesu/state}/pif.conf}"
+BAK=".hidesu-bak"
+
+ADV="spoofBuild spoofProps spoofProvider spoofSignature spoofVendingFinger spoofVendingSdk verboseLogs"
+
+# ---------------------------------------------------------------- 基础
+pif_installed() { [ -d "$PIF_DIR" ] && [ -f "$PIF_DIR/module.prop" ]; }
+
+pif_default_file() {
+  for _d in "$PIF_DEFAULT_OVR" "$MODDIR/config/pif_default.json" /data/adb/modules/hidesu_oneshot/config/pif_default.json; do
+    [ -n "$_d" ] || continue
+    [ -f "$_d" ] && { printf '%s' "$_d"; return 0; }
+  done
+  return 1
+}
+
+pif_fix_perm() { chown 0:0 "$1" 2>/dev/null; chmod 644 "$1" 2>/dev/null; return 0; }
+
+# {{prop}} / {{prop|fallback}} 展开（内置默认模板用）
+pif_expand() {  # FILE
+  _sifs=$IFS
+  while IFS= read -r _line || [ -n "$_line" ]; do
+    while :; do
+      case "$_line" in *'{{'*'}}'*) ;; *) break ;; esac
+      _pre=${_line%%\{\{*}
+      _rest=${_line#*\{\{} 
+      _tok=${_rest%%\}\}*}
+      _post=${_rest#*\}\}}
+      # 注意：mksh 对 ${var%%|*} 的解析与 bash 不同（会得到空串），这里用 sed 剥前缀
+      _name=$(printf '%s' "$_tok" | sed 's/|.*$//')
+      _fb=$(printf '%s' "$_tok" | sed -n 's/^[^|]*|//p')
+      _val=$(hs_getprop "$_name" 2>/dev/null | tr -d '\r')
+      [ -n "$_val" ] || _val="$_fb"
+      _line="$_pre$_val$_post"
+    done
+    printf '%s\n' "$_line"
+  done < "$1"
+  IFS=$_sifs
+}
+
+pif_fmt() {  # FILE -> json|prop
+  _h=$(tr -d ' \t\r\n' < "$1" 2>/dev/null | head -c 1)
+  if [ "$_h" = "{" ]; then echo json; else echo prop; fi
+}
+
+pif_get() {  # FILE FORMAT FIELD
+  case "$2" in
+    json)
+      sed -n 's/.*"'"$3"'"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$1" 2>/dev/null | head -1
+      ;;
+    *)
+      grep -m1 "^[[:space:]]*$3[[:space:]]*=" "$1" 2>/dev/null | sed 's/^[^=]*=//' | sed 's/[[:space:]]*#.*$//' | sed 's/[[:space:]]*$//'
+      ;;
+  esac
+}
+
+pif_collect() {  # FILE FORMAT
+  _f="$1"; _fmt="$2"
+  MANUFACTURER=$(pif_get "$_f" "$_fmt" MANUFACTURER)
+  MODEL=$(pif_get "$_f" "$_fmt" MODEL)
+  FINGERPRINT=$(pif_get "$_f" "$_fmt" FINGERPRINT)
+  BRAND=$(pif_get "$_f" "$_fmt" BRAND)
+  PRODUCT=$(pif_get "$_f" "$_fmt" PRODUCT)
+  DEVICE=$(pif_get "$_f" "$_fmt" DEVICE)
+  RELEASE=$(pif_get "$_f" "$_fmt" RELEASE)
+  ID=$(pif_get "$_f" "$_fmt" ID)
+  INCREMENTAL=$(pif_get "$_f" "$_fmt" INCREMENTAL)
+  TYPE=$(pif_get "$_f" "$_fmt" TYPE)
+  TAGS=$(pif_get "$_f" "$_fmt" TAGS)
+  SECURITY_PATCH=$(pif_get "$_f" "$_fmt" SECURITY_PATCH)
+  DEVICE_INITIAL_SDK_INT=$(pif_get "$_f" "$_fmt" DEVICE_INITIAL_SDK_INT)
+  case "$DEVICE_INITIAL_SDK_INT" in ''|*[!0-9]*) DEVICE_INITIAL_SDK_INT=25 ;; esac
+}
+
+# 缺字段时按 FINGERPRINT（brand/product/device:release/id/incremental:type/tags）派生
+pif_derive() {
+  [ -n "$FINGERPRINT" ] || return 1
+  IFS='/:' read -r _d1 _d2 _d3 _d4 _d5 _d6 _d7 _d8 <<EOF
+$FINGERPRINT
+EOF
+  [ -n "$BRAND" ]       || BRAND="${_d1:-}"
+  [ -n "$PRODUCT" ]     || PRODUCT="${_d2:-}"
+  [ -n "$DEVICE" ]      || DEVICE="${_d3:-}"
+  [ -n "$RELEASE" ]     || RELEASE="${_d4:-}"
+  [ -n "$ID" ]          || ID="${_d5:-}"
+  [ -n "$INCREMENTAL" ] || INCREMENTAL="${_d6:-}"
+  [ -n "$TYPE" ]        || TYPE="${_d7:-}"
+  [ -n "$TAGS" ]        || TAGS="${_d8:-}"
+  return 0
+}
+
+# 选定来源：第一行 custom|default，第二行路径
+pif_source() {
+  if [ -f "$PIF_SRC" ]; then
+    printf 'custom\n%s\n' "$PIF_SRC"
+    return 0
+  fi
+  _d=$(pif_default_file) || return 1
+  printf 'default\n%s\n' "$_d"
+  return 0
+}
+
+# ---------------------------------------------------------------- 写文件
+pif_write_json() {  # OUT
+  {
+    printf '{\n'
+    printf '  "MANUFACTURER": "%s",\n' "$MANUFACTURER"
+    printf '  "MODEL": "%s",\n' "$MODEL"
+    printf '  "FINGERPRINT": "%s",\n' "$FINGERPRINT"
+    printf '  "BRAND": "%s",\n' "$BRAND"
+    printf '  "PRODUCT": "%s",\n' "$PRODUCT"
+    printf '  "DEVICE": "%s",\n' "$DEVICE"
+    printf '  "RELEASE": "%s",\n' "$RELEASE"
+    printf '  "ID": "%s",\n' "$ID"
+    printf '  "INCREMENTAL": "%s",\n' "$INCREMENTAL"
+    printf '  "TYPE": "%s",\n' "$TYPE"
+    printf '  "TAGS": "%s",\n' "$TAGS"
+    printf '  "SECURITY_PATCH": "%s",\n' "$SECURITY_PATCH"
+    printf '  "DEVICE_INITIAL_SDK_INT": %s\n' "$DEVICE_INITIAL_SDK_INT"
+    printf '}\n'
+  } > "$1"
+}
+
+pif_write_prop() {  # OUT LABEL
+  {
+    printf '# HideSU piffeed：来源 %s\n' "$2"
+    printf '# Build Fields\n'
+    printf 'MANUFACTURER=%s\n' "$MANUFACTURER"
+    printf 'MODEL=%s\n' "$MODEL"
+    printf 'FINGERPRINT=%s\n' "$FINGERPRINT"
+    printf 'BRAND=%s\n' "$BRAND"
+    printf 'PRODUCT=%s\n' "$PRODUCT"
+    printf 'DEVICE=%s\n' "$DEVICE"
+    printf 'RELEASE=%s\n' "$RELEASE"
+    printf 'ID=%s\n' "$ID"
+    printf 'INCREMENTAL=%s\n' "$INCREMENTAL"
+    printf 'TYPE=%s\n' "$TYPE"
+    printf 'TAGS=%s\n' "$TAGS"
+    printf 'SECURITY_PATCH=%s\n' "$SECURITY_PATCH"
+    printf 'DEVICE_INITIAL_SDK_INT=%s\n' "$DEVICE_INITIAL_SDK_INT"
+    printf '\n# System Properties\n'
+    printf 'ro.build.fingerprint=%s\n' "$FINGERPRINT"
+    printf 'ro.build.id=%s\n' "$ID"
+    printf 'ro.product.device=%s\n' "$DEVICE"
+    printf 'ro.product.name=%s\n' "$PRODUCT"
+    printf 'ro.build.version.security_patch=%s\n' "$SECURITY_PATCH"
+    printf 'ro.board.first_api_level=32\n'
+    printf 'ro.product.first_api_level=%s\n' "$DEVICE_INITIAL_SDK_INT"
+    printf '\n# Advanced Settings\n'
+    for _a in $ADV; do
+      case "$_a" in
+        spoofBuild|spoofProps|spoofProvider) printf '%s=1\n' "$_a" ;;
+        *) printf '%s=0\n' "$_a" ;;
+      esac
+    done
+  } > "$1"
+}
+
+pif_state_set() {  # KEY VALUE
+  mkdir -p "${PIF_STATE%/*}" 2>/dev/null
+  [ -f "$PIF_STATE" ] || : > "$PIF_STATE" 2>/dev/null
+  grep -vE "^$1=" "$PIF_STATE" > "$PIF_STATE.tmp" 2>/dev/null
+  printf '%s=%s\n' "$1" "$2" >> "$PIF_STATE.tmp" 2>/dev/null
+  mv -f "$PIF_STATE.tmp" "$PIF_STATE" 2>/dev/null
+}
+
+pif_state_get() { grep -E "^$1=" "$PIF_STATE" 2>/dev/null | tail -1 | cut -d= -f2-; }
+
+pif_backup() {  # FILE
+  [ -f "$1" ] || return 0
+  [ -f "$1$BAK" ] && return 0
+  cp -f "$1" "$1$BAK" 2>/dev/null
+}
+
+# ---------------------------------------------------------------- apply
+cmd_apply() {
+  _dry=0
+  [ "${1:-}" = "--dry-run" ] && _dry=1
+
+  _src=$(pif_source) || { echo "失败：找不到指纹来源（既无 ${PIF_SRC}，也无内置默认模板）"; return 1; }
+  _kind=$(printf '%s' "$_src" | head -1)
+  _path=$(printf '%s' "$_src" | tail -1)
+  case "$_kind" in
+    custom)  _label="自定义 $_path" ;;
+    default) _label="内置默认($_path)" ;;
+    *)       _label="$_kind" ;;
+  esac
+
+  _fmt=$(pif_fmt "$_path")
+  _tmpd="${HS_CACHE:-/data/adb/hidesu/cache}"
+  mkdir -p "$_tmpd" 2>/dev/null
+  _tmp="$_tmpd/piffeed.$$"
+  if [ "$_kind" = "default" ]; then
+    pif_expand "$_path" > "$_tmp" 2>/dev/null
+    _fmt=json
+  else
+    cp -f "$_path" "$_tmp" 2>/dev/null
+  fi
+
+  pif_collect "$_tmp" "$_fmt"
+  if [ -z "$FINGERPRINT" ]; then
+    rm -f "$_tmp" 2>/dev/null
+    echo "失败：指纹源缺少 FINGERPRINT（${_path}）"
+    return 1
+  fi
+  pif_derive || { rm -f "$_tmp" 2>/dev/null; echo "失败：FINGERPRINT 为空，无法派生字段"; return 1; }
+
+  if [ "$_dry" = 1 ]; then
+    echo "来源    : $_label"
+    echo "指纹    : $FINGERPRINT"
+    echo "字段    : MANUFACTURER=$MANUFACTURER MODEL=$MODEL DEVICE=$DEVICE RELEASE=$RELEASE"
+    echo "预演：将写 $PIF_DIR/custom.pif.json 与 custom.pif.prop（不改写任何文件）"
+    rm -f "$_tmp" 2>/dev/null
+    echo "完成：预演结束（来源=${_kind}）"
+    return 0
+  fi
+
+  if ! pif_installed; then
+    rm -f "$_tmp" 2>/dev/null
+    echo "失败：PIF 模块未安装（缺 $PIF_DIR/module.prop）"
+    return 1
+  fi
+
+  pif_backup "$PIF_DIR/custom.pif.json"
+  pif_backup "$PIF_DIR/custom.pif.prop"
+  _tjson="$PIF_DIR/.custom.pif.json.$$"
+  if ! pif_write_json "$_tjson"; then
+    rm -f "$_tjson" "$_tmp" 2>/dev/null
+    echo "失败：custom.pif.json 写入失败"
+    return 1
+  fi
+  if ! mv -f "$_tjson" "$PIF_DIR/custom.pif.json"; then
+    rm -f "$_tjson" "$_tmp" 2>/dev/null
+    echo "失败：custom.pif.json 落盘失败"
+    return 1
+  fi
+  pif_fix_perm "$PIF_DIR/custom.pif.json"
+
+  _tprop="$PIF_DIR/.custom.pif.prop.$$"
+  pif_write_prop "$_tprop" "$_label"
+
+  _mig=skip
+  if [ -f "$PIF_DIR/migrate.sh" ]; then
+    _mout="$PIF_DIR/.migrate.out.$$"
+    if sh "$PIF_DIR/migrate.sh" -i -f -a -p "$PIF_DIR/custom.pif.json" "$_mout" >/dev/null 2>&1; then
+      _mfp=$(grep -m1 '^FINGERPRINT=' "$_mout" 2>/dev/null | cut -d= -f2-)
+      if [ "$_mfp" = "$FINGERPRINT" ]; then
+        mv -f "$_mout" "$_tprop"
+        _mig=ok
+      else
+        rm -f "$_mout" 2>/dev/null
+      fi
+    else
+      rm -f "$_mout" 2>/dev/null
+    fi
+  fi
+  if ! mv -f "$_tprop" "$PIF_DIR/custom.pif.prop"; then
+    rm -f "$_tprop" "$_tmp" 2>/dev/null
+    echo "失败：custom.pif.prop 落盘失败"
+    return 1
+  fi
+  pif_fix_perm "$PIF_DIR/custom.pif.prop"
+  rm -f "$_tmp" 2>/dev/null
+
+  pif_state_set PIF_SOURCE "$_kind"
+  pif_state_set PIF_SRC_PATH "$_path"
+  pif_state_set PIF_FINGERPRINT "$FINGERPRINT"
+  pif_state_set PIF_MIGRATE "$_mig"
+  pif_state_set PIF_APPLIED_TS "$(date +%s 2>/dev/null || echo 0)"
+
+  echo "来源    : $_label"
+  echo "指纹    : $FINGERPRINT"
+  echo "落盘    : $PIF_DIR/custom.pif.json + custom.pif.prop"
+  case "$_mig" in
+    ok)   echo "模块校验: migrate.sh 解析通过（配置与模块格式一致）" ;;
+    skip) echo "模块校验: 模块内无 migrate.sh，已用内置格式写入" ;;
+    *)    echo "模块校验: migrate.sh 解析未通过，已回退内置格式 prop" ;;
+  esac
+  echo "提示：PIF 在手机重启后的 zygote 里读配置，重启或重启 GMS 进程后生效"
+  echo "完成：PIF 指纹已注入（来源=${_kind}）"
+  return 0
+}
+
+# ---------------------------------------------------------------- status
+cmd_status() {
+  if pif_installed; then
+    _ver=$(grep -E '^version=' "$PIF_DIR/module.prop" 2>/dev/null | head -1 | cut -d= -f2-)
+    [ -n "$_ver" ] || _ver=unknown
+    echo "PIF 模块   : 已安装 $_ver"
+  else
+    echo "PIF 模块   : 未安装（${PIF_DIR}）"
+  fi
+  _j=""
+  [ -f "$PIF_DIR/custom.pif.json" ] && _j=$(wc -c < "$PIF_DIR/custom.pif.json" 2>/dev/null | tr -d ' ')
+  _p=""
+  [ -f "$PIF_DIR/custom.pif.prop" ] && _p=$(wc -c < "$PIF_DIR/custom.pif.prop" 2>/dev/null | tr -d ' ')
+  if [ -n "$_j" ]; then _jv="${_j} 字节"; else _jv="缺失"; fi
+  if [ -n "$_p" ]; then _pv="${_p} 字节"; else _pv="缺失"; fi
+  echo "custom.pif : json ${_jv} / prop ${_pv}"
+  _s=$(pif_state_get PIF_SOURCE)
+  _sp=$(pif_state_get PIF_SRC_PATH)
+  _fp=$(pif_state_get PIF_FINGERPRINT)
+  case "$_s" in
+    custom)  [ -n "$_sp" ] || _sp="$PIF_SRC"; echo "指纹来源   : 自定义 $_sp" ;;
+    default) echo "指纹来源   : 内置默认（设备属性展开）" ;;
+    '')      echo "指纹来源   : 未注入（可用 hidesu pif apply）" ;;
+    *)       echo "指纹来源   : $_s" ;;
+  esac
+  [ -n "$_fp" ] && echo "指纹       : $_fp"
+  _m=$(pif_state_get PIF_MIGRATE)
+  case "$_m" in
+    ok)   echo "模块校验   : migrate.sh 通过" ;;
+    skip) echo "模块校验   : 未校验（模块无 migrate.sh）" ;;
+    '')   echo "模块校验   : 未记录" ;;
+    *)    echo "模块校验   : $_m" ;;
+  esac
+  [ -f "$PIF_DIR/custom.pif.json$BAK" ] && echo "备份       : $PIF_DIR/custom.pif.json$BAK"
+  return 0
+}
+
+cmd_source() {
+  _src=$(pif_source) || { echo "失败：无可用指纹来源"; return 1; }
+  echo "来源: $(printf '%s' "$_src" | head -1)"
+  echo "路径: $(printf '%s' "$_src" | tail -1)"
+  return 0
+}
+
+cmd_default() {
+  _d=$(pif_default_file) || { echo "失败：内置默认模板缺失"; return 1; }
+  pif_expand "$_d"
+}
+
+cmd_revert() {
+  _n=0
+  for _f in custom.pif.json custom.pif.prop; do
+    if [ -f "$PIF_DIR/$_f$BAK" ]; then
+      cp -f "$PIF_DIR/$_f$BAK" "$PIF_DIR/$_f" && _n=$((_n + 1))
+    fi
+  done
+  if [ "$_n" = "0" ]; then
+    echo "失败：没有备份可还原（$PIF_DIR/custom.pif.*${BAK}）"
+    return 1
+  fi
+  pif_state_set PIF_SOURCE ""
+  pif_state_set PIF_SRC_PATH ""
+  pif_state_set PIF_FINGERPRINT ""
+  pif_state_set PIF_MIGRATE ""
+  echo "完成：已还原 $_n 个 PIF 配置文件"
+  return 0
+}
+
+case "${1:-status}" in
+  apply)   shift; cmd_apply "${1:-}" ;;
+  status)  cmd_status ;;
+  source)  cmd_source ;;
+  default) cmd_default ;;
+  revert)  cmd_revert ;;
+  *) echo "用法: piffeed {apply [--dry-run]|status|source|default|revert}"; exit 1 ;;
+esac

@@ -1,0 +1,59 @@
+# t8 真机探针证据（Pixel 9 / Zygisk Next 1.4.5 / hsu_probe v1.1）
+# 采集时间：2026-11-26 12:52–12:56（CST）
+# 来源：adb logcat -d | grep HSU_PROBE（探针日志的唯一可靠通道；文件通道受 SELinux 限制）
+# 字段：epoch_ms seq stage pid ppid uid euid uid_arg child_zygote api ctx nice comm cmdline
+
+## 关键阳性行（app_zygote）
+1795668743818	seq=3	stage=preApp	pid=11283	ppid=1098	uid=0	euid=0	uid_arg=10361	child_zygote=1	api=4	ctx=u:r:zygote:s0	nice=com.chunqiunativecheck_zygote	comm=main	cmdline=zygote64
+1795668743832	seq=4	stage=postApp	pid=11283	ppid=1098	uid=10361	euid=10361	uid_arg=10361	child_zygote=1	api=4	ctx=u:r:app_zygote:s0:c512,c768	nice=com.chunqiunativecheck_zygote	comm=ivecheck_zygote	cmdline=zygote64
+1795668796762	seq=3	stage=preApp	pid=12087	ppid=1098	uid=0	euid=0	uid_arg=10361	child_zygote=1	api=4	ctx=u:r:zygote:s0	nice=com.chunqiunativecheck_zygote	comm=main	cmdline=zygote64
+1795668796776	seq=4	stage=postApp	pid=12087	ppid=1098	uid=10361	euid=10361	uid_arg=10361	child_zygote=1	api=4	ctx=u:r:app_zygote:s0:c512,c768	nice=com.chunqiunativecheck_zygote	comm=ivecheck_zygote	cmdline=zygote64
+
+## 目标包其余进程
+1795668717266	seq=3	stage=preApp	pid=10531	ppid=1098	uid=0	euid=0	uid_arg=10361	child_zygote=0	api=4	ctx=u:r:zygote:s0	nice=com.chunqiunativecheck:strict_control	comm=main	cmdline=zygote64
+1795668717288	seq=4	stage=postApp	pid=10531	ppid=1098	uid=10361	euid=10361	uid_arg=10361	child_zygote=0	api=4	ctx=u:r:untrusted_app_34:s0:c105,c257,c512,c768	nice=com.chunqiunativecheck:strict_control	comm=:strict_control	cmdline=zygote64
+1795668751491	seq=3	stage=preApp	pid=11488	ppid=1098	uid=0	euid=0	uid_arg=99003	child_zygote=0	api=4	ctx=u:r:zygote:s0	nice=com.chunqiunativecheck:msi:com.chunqiunativecheck.MountScanProbeService	comm=main	cmdline=zygote64
+1795668751517	seq=4	stage=postApp	pid=11488	ppid=1098	uid=99003	euid=99003	uid_arg=99003	child_zygote=0	api=4	ctx=u:r:isolated_app:s0:c512,c768	nice=com.chunqiunativecheck:msi:com.chunqiunativecheck.MountScanProbeService	comm=canProbeService	cmdline=zygote64
+1795668791867	seq=3	stage=preApp	pid=12028	ppid=1098	uid=0	euid=0	uid_arg=10361	child_zygote=0	api=4	ctx=u:r:zygote:s0	nice=com.chunqiunativecheck:rfs	comm=main	cmdline=zygote64
+1795668791889	seq=4	stage=postApp	pid=12028	ppid=1098	uid=10361	euid=10361	uid_arg=10361	child_zygote=0	api=4	ctx=u:r:untrusted_app_34:s0:c105,c257,c512,c768	nice=com.chunqiunativecheck:rfs	comm=nativecheck:rfs	cmdline=zygote64
+
+## 全部 unique 行
+1795668717263	seq=1	stage=ctor	pid=10531	ppid=1098	uid=0	euid=0	uid_arg=-1	child_zygote=-1	api=4	ctx=u:r:zygote:s0	nice=-	comm=main	cmdline=zygote64
+1795668717263	seq=2	stage=onLoad	pid=10531	ppid=1098	uid=0	euid=0	uid_arg=-1	child_zygote=-1	api=4	ctx=u:r:zygote:s0	nice=-	comm=main	cmdline=zygote64
+1795668717266	seq=3	stage=preApp	pid=10531	ppid=1098	uid=0	euid=0	uid_arg=10361	child_zygote=0	api=4	ctx=u:r:zygote:s0	nice=com.chunqiunativecheck:strict_control	comm=main	cmdline=zygote64
+1795668717288	seq=4	stage=postApp	pid=10531	ppid=1098	uid=10361	euid=10361	uid_arg=10361	child_zygote=0	api=4	ctx=u:r:untrusted_app_34:s0:c105,c257,c512,c768	nice=com.chunqiunativecheck:strict_control	comm=:strict_control	cmdline=zygote64
+1795668742398	seq=1	stage=ctor	pid=11233	ppid=1098	uid=0	euid=0	uid_arg=-1	child_zygote=-1	api=4	ctx=u:r:zygote:s0	nice=-	comm=main	cmdline=zygote64
+1795668742398	seq=2	stage=onLoad	pid=11233	ppid=1098	uid=0	euid=0	uid_arg=-1	child_zygote=-1	api=4	ctx=u:r:zygote:s0	nice=-	comm=main	cmdline=zygote64
+1795668742401	seq=3	stage=preApp	pid=11233	ppid=1098	uid=0	euid=0	uid_arg=10279	child_zygote=0	api=4	ctx=u:r:zygote:s0	nice=com.google.android.apps.pixel.dcservice	comm=main	cmdline=zygote64
+1795668742426	seq=4	stage=postApp	pid=11233	ppid=1098	uid=10279	euid=10279	uid_arg=10279	child_zygote=0	api=4	ctx=u:r:dcservice_app:s0:c512,c768	nice=com.google.android.apps.pixel.dcservice	comm=pixel.dcservice	cmdline=zygote64
+1795668743816	seq=1	stage=ctor	pid=11283	ppid=1098	uid=0	euid=0	uid_arg=-1	child_zygote=-1	api=4	ctx=u:r:zygote:s0	nice=-	comm=main	cmdline=zygote64
+1795668743817	seq=2	stage=onLoad	pid=11283	ppid=1098	uid=0	euid=0	uid_arg=-1	child_zygote=-1	api=4	ctx=u:r:zygote:s0	nice=-	comm=main	cmdline=zygote64
+1795668743818	seq=3	stage=preApp	pid=11283	ppid=1098	uid=0	euid=0	uid_arg=10361	child_zygote=1	api=4	ctx=u:r:zygote:s0	nice=com.chunqiunativecheck_zygote	comm=main	cmdline=zygote64
+1795668743832	seq=4	stage=postApp	pid=11283	ppid=1098	uid=10361	euid=10361	uid_arg=10361	child_zygote=1	api=4	ctx=u:r:app_zygote:s0:c512,c768	nice=com.chunqiunativecheck_zygote	comm=ivecheck_zygote	cmdline=zygote64
+1795668751489	seq=1	stage=ctor	pid=11488	ppid=1098	uid=0	euid=0	uid_arg=-1	child_zygote=-1	api=4	ctx=u:r:zygote:s0	nice=-	comm=main	cmdline=zygote64
+1795668751490	seq=2	stage=onLoad	pid=11488	ppid=1098	uid=0	euid=0	uid_arg=-1	child_zygote=-1	api=4	ctx=u:r:zygote:s0	nice=-	comm=main	cmdline=zygote64
+1795668751491	seq=3	stage=preApp	pid=11488	ppid=1098	uid=0	euid=0	uid_arg=99003	child_zygote=0	api=4	ctx=u:r:zygote:s0	nice=com.chunqiunativecheck:msi:com.chunqiunativecheck.MountScanProbeService	comm=main	cmdline=zygote64
+1795668751517	seq=4	stage=postApp	pid=11488	ppid=1098	uid=99003	euid=99003	uid_arg=99003	child_zygote=0	api=4	ctx=u:r:isolated_app:s0:c512,c768	nice=com.chunqiunativecheck:msi:com.chunqiunativecheck.MountScanProbeService	comm=canProbeService	cmdline=zygote64
+1795668791864	seq=1	stage=ctor	pid=12028	ppid=1098	uid=0	euid=0	uid_arg=-1	child_zygote=-1	api=4	ctx=u:r:zygote:s0	nice=-	comm=main	cmdline=zygote64
+1795668791864	seq=2	stage=onLoad	pid=12028	ppid=1098	uid=0	euid=0	uid_arg=-1	child_zygote=-1	api=4	ctx=u:r:zygote:s0	nice=-	comm=main	cmdline=zygote64
+1795668791867	seq=3	stage=preApp	pid=12028	ppid=1098	uid=0	euid=0	uid_arg=10361	child_zygote=0	api=4	ctx=u:r:zygote:s0	nice=com.chunqiunativecheck:rfs	comm=main	cmdline=zygote64
+1795668791889	seq=4	stage=postApp	pid=12028	ppid=1098	uid=10361	euid=10361	uid_arg=10361	child_zygote=0	api=4	ctx=u:r:untrusted_app_34:s0:c105,c257,c512,c768	nice=com.chunqiunativecheck:rfs	comm=nativecheck:rfs	cmdline=zygote64
+1795668796760	seq=1	stage=ctor	pid=12087	ppid=1098	uid=0	euid=0	uid_arg=-1	child_zygote=-1	api=4	ctx=u:r:zygote:s0	nice=-	comm=main	cmdline=zygote64
+1795668796760	seq=2	stage=onLoad	pid=12087	ppid=1098	uid=0	euid=0	uid_arg=-1	child_zygote=-1	api=4	ctx=u:r:zygote:s0	nice=-	comm=main	cmdline=zygote64
+1795668796762	seq=3	stage=preApp	pid=12087	ppid=1098	uid=0	euid=0	uid_arg=10361	child_zygote=1	api=4	ctx=u:r:zygote:s0	nice=com.chunqiunativecheck_zygote	comm=main	cmdline=zygote64
+1795668796776	seq=4	stage=postApp	pid=12087	ppid=1098	uid=10361	euid=10361	uid_arg=10361	child_zygote=1	api=4	ctx=u:r:app_zygote:s0:c512,c768	nice=com.chunqiunativecheck_zygote	comm=ivecheck_zygote	cmdline=zygote64
+1795668828987	seq=1	stage=ctor	pid=12554	ppid=1098	uid=0	euid=0	uid_arg=-1	child_zygote=-1	api=4	ctx=u:r:zygote:s0	nice=-	comm=main	cmdline=zygote64
+1795668828987	seq=2	stage=onLoad	pid=12554	ppid=1098	uid=0	euid=0	uid_arg=-1	child_zygote=-1	api=4	ctx=u:r:zygote:s0	nice=-	comm=main	cmdline=zygote64
+1795668828990	seq=3	stage=preApp	pid=12554	ppid=1098	uid=0	euid=0	uid_arg=10279	child_zygote=0	api=4	ctx=u:r:zygote:s0	nice=com.google.android.apps.pixel.dcservice	comm=main	cmdline=zygote64
+1795668829008	seq=4	stage=postApp	pid=12554	ppid=1098	uid=10279	euid=10279	uid_arg=10279	child_zygote=0	api=4	ctx=u:r:dcservice_app:s0:c512,c768	nice=com.google.android.apps.pixel.dcservice	comm=pixel.dcservice	cmdline=zygote64
+
+## 进程/SELinux 域对照（scan 期间 /proc 采样）
+MAP 10531 u:r:untrusted_app_34:s0:c105,c257,c512,c768 :strict_control
+MAP 12028 u:r:untrusted_app_34:s0:c105,c257,c512,c768 nativecheck:rfs
+MAP 12087 u:r:app_zygote:s0:c512,c768 ivecheck_zygote
+MAP 12187 u:r:isolated_app:s0:c512,c768 oteProbeService
+MAP 12307 u:r:isolated_app:s0:c512,c768 oteProbeService
+MAP 12432  
+MAP 12434  
+MAP 12436  
+MAP 6036 u:r:untrusted_app_34:s0:c105,c257,c512,c768 nqiunativecheck

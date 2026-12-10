@@ -1,0 +1,641 @@
+#!/system/bin/sh
+###############################################################################
+# HideSU selharden —— SELinux / SUSFS 面加固
+#
+# 设计边界（Pixel 9 真机实测，见 docs/06、docs/07、docs/08）：
+#   春秋 Native check 4.6.3 的
+#     #2「设备取得ROOT权限/异常模块」← /sys/fs/selinux/context 写查询（类型是否存在）
+#     #3「检测SELinux Policy可疑项」  ← /sys/fs/selinux/access  写查询（avtab 放行位图）
+#   二者都是**内核策略数据库的实时查询**，不是 /sys/fs/selinux/policy 文件内容。
+#   「净化 policy 二进制 + add_open_redirect」已用空文件实验证伪（异常数 7→7、文案一字不变），
+#   因此本子命令**不实现**该路线，也不宣称能消掉 #2/#3。
+#
+# 只做三件真正有效/可验证的事：
+#   1) 能力矩阵：selinux_hide / avc_log_spoofing / uname / cmdline_or_bootconfig
+#      是否真的编进内核（特性表 + /proc/config.gz + dmesg 回执 三方判定），
+#      未编译的显式标「内核不支持」，避免把空开关当成已生效。
+#   2) sus_path 批量下发：收敛模块自身痕迹（/data/adb、ksu、modules、LSPosed、tmp 残留），
+#      幂等（持久化列表比对）+ 运行期补发（SUSFS 运行期无 remove，撤销只能重启）。
+#   3) bootconfig 对齐：/proc/bootconfig 的 verifiedbootstate / flash.locked /
+#      vbmeta.device_state / digest 与 ro.boot.* 自一致性（幂等、可回滚）。
+#
+# open_redirect 只保留为**实验开关（默认关闭）**：SUSFS 无 remove，只能重启清除；
+# 且对 #2/#3 无效，仅用于其它读取 policy 文件的检查项。
+###############################################################################
+MODDIR=$(dirname "$0")
+case "$(basename "$MODDIR")" in
+  bin) MODDIR=$(dirname "$MODDIR") ;;
+esac
+MODDIR=$(cd "$MODDIR" 2>/dev/null && pwd) || MODDIR=/data/adb/modules/hidesu_oneshot
+[ -d "$MODDIR" ] || MODDIR=/data/adb/modules/hidesu_oneshot
+. "$MODDIR/bin/lib.sh"
+
+SELH_TSV="$HS_STATE/selharden.tsv"
+SELH_PATHS="$HS_STATE/selharden.paths"
+SELH_FLAGS="$HS_STATE/selharden.flags"
+_QUIET=0
+
+# 能力项 → 内核回执命令名（空表示无对应 CMD，只能看特性表/内核配置）
+sel_cmd_of() {
+  case "$1" in
+    CONFIG_KSU_SUSFS_SUS_PATH) echo CMD_SUSFS_ADD_SUS_PATH ;;
+    CONFIG_KSU_SUSFS_SUS_MOUNT) echo CMD_SUSFS_SET_UMOUNT ;;
+    CONFIG_KSU_SUSFS_SUS_KSTAT) echo CMD_SUSFS_ADD_SUS_KSTAT ;;
+    CONFIG_KSU_SUSFS_SPOOF_UNAME) echo CMD_SUSFS_SET_UNAME ;;
+    CONFIG_KSU_SUSFS_ENABLE_LOG) echo CMD_SUSFS_ENABLE_LOG ;;
+    CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG) echo CMD_SUSFS_SET_CMDLINE_OR_BOOTCONFIG ;;
+    CONFIG_KSU_SUSFS_OPEN_REDIRECT) echo CMD_SUSFS_ADD_OPEN_REDIRECT ;;
+    CONFIG_KSU_SUSFS_SUS_MAP) echo CMD_SUSFS_ADD_SUS_MAP ;;
+    CONFIG_KSU_SUSFS_ENABLE_AVC_LOG_SPOOFING) echo CMD_SUSFS_ENABLE_AVC_LOG_SPOOFING ;;
+    *) echo "" ;;
+  esac
+}
+
+sel_features() {
+  echo CONFIG_KSU_SUSFS_SUS_PATH
+  echo CONFIG_KSU_SUSFS_SUS_MOUNT
+  echo CONFIG_KSU_SUSFS_SUS_KSTAT
+  echo CONFIG_KSU_SUSFS_SPOOF_UNAME
+  echo CONFIG_KSU_SUSFS_ENABLE_LOG
+  echo CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS
+  echo CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG
+  echo CONFIG_KSU_SUSFS_OPEN_REDIRECT
+  echo CONFIG_KSU_SUSFS_SUS_MAP
+  echo CONFIG_KSU_SUSFS_SELINUX_HIDE
+  echo CONFIG_KSU_SUSFS_ENABLE_AVC_LOG_SPOOFING
+}
+
+sel_bool() { [ "$1" = "1" ] || [ "$1" = "yes" ] && echo true || echo false; }
+
+sel_tsv_reset() { mkdir -p "$HS_STATE" 2>/dev/null; : > "$SELH_TSV"; }
+sel_record() {
+  printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" >> "$SELH_TSV"
+}
+sel_note_ours() {
+  [ -f "$SELH_PATHS" ] || : > "$SELH_PATHS"
+  grep -Fxq "$1" "$SELH_PATHS" 2>/dev/null || echo "$1" >> "$SELH_PATHS"
+}
+
+# 回滚所需的「原始值」记录（例如 bootconfig 之前指向哪个 spoof 文件）
+sel_flag_get() {
+  [ -f "$SELH_FLAGS" ] || return 1
+  grep "^$1=" "$SELH_FLAGS" 2>/dev/null | tail -1 | cut -d= -f2-
+}
+sel_flag_has() { [ -f "$SELH_FLAGS" ] && grep -q "^$1=" "$SELH_FLAGS" 2>/dev/null; }
+sel_flag_set() {
+  : > "$SELH_FLAGS.t"
+  [ -f "$SELH_FLAGS" ] && grep -v "^$1=" "$SELH_FLAGS" > "$SELH_FLAGS.t" 2>/dev/null
+  echo "$1=$2" >> "$SELH_FLAGS.t"
+  mv -f "$SELH_FLAGS.t" "$SELH_FLAGS"
+}
+
+# ------------------------------------------------------------------ 目标清单
+sel_desired_paths() {
+  _dl=$(hs_cfg SELHARDEN_SUS_PATHS "")
+  if [ -z "$_dl" ]; then
+    _dl="/data/adb,/data/adb/ksu,/data/adb/modules,/data/adb/modules/zygisk_lsposed,/data/adb/lspd,/data/adb/lsposed,/data/adb/hidesu,/system/bin/su,/system/xbin/su,/system/bin/ksud,/data/local/tmp/hidesu,/data/local/tmp/policy.bin"
+  fi
+  echo "$_dl" | tr ',' ' '
+  echo " $MODDIR"
+}
+
+sel_tmp_residue() {
+  [ "$(hs_cfg SELHARDEN_TMP_SCAN 1)" = "1" ] || return 0
+  ls -A /data/local/tmp 2>/dev/null | grep -iE 'hidesu|ksu|magisk|frida|policy[.]bin|shamiko|zygisk' | while IFS= read -r _rn; do
+    echo "/data/local/tmp/$_rn"
+  done
+}
+
+# 去重后的完整清单（不过滤存在性）
+sel_all_paths() {
+  { for _dp in $(sel_desired_paths); do echo "$_dp"; done; sel_tmp_residue; } | awk 'NF && !s[$0]++'
+}
+
+# 路径所在挂载层。SUSFS 的 add_sus_path 只对 /data 这类可打标层生效；
+# /system、/system_ext、/vendor、/product、/apex、/odm 属 system 挂载层，
+# 运行期 add_sus_path 会被内核拒绝（t4 实测 /system/bin/su）。
+sel_path_layer() { # PATH -> data|system|other
+  case "$1" in
+    /system|/system/*|/system_ext|/system_ext/*|/vendor|/vendor/*|/product|/product/*|/apex|/apex/*|/odm|/odm/*) echo system ;;
+    /data|/data/*) echo data ;;
+    *) echo other ;;
+  esac
+}
+
+# 0=supported（可以下发） 1=unsupported（system 挂载层，记录但跳过）
+sel_path_supported() { [ "$(sel_path_layer "$1")" = "system" ] && return 1; return 0; }
+
+# 期望清单中真实存在、且所在挂载层可下发的项（下发/覆盖率的口径；
+# system 层路径不计入覆盖率，避免"永远下发不了"把覆盖率/verdict 拖成 partial）
+sel_existing_paths() {
+  sel_all_paths | while IFS= read -r _ep; do
+    [ -e "$_ep" ] && sel_path_supported "$_ep" && echo "$_ep"
+  done
+}
+
+# 存在但挂载层不受 SUSFS 管辖的项（只在 cap/verify 里如实列出）
+sel_unsupported_existing_paths() {
+  sel_all_paths | while IFS= read -r _ep; do
+    [ -e "$_ep" ] && ! sel_path_supported "$_ep" && echo "$_ep"
+  done
+}
+
+# ------------------------------------------------------------------ 能力矩阵
+sel_cap_text() {
+  echo "SUSFS $(hs_susfs_ver)   variant=$(hs_susfs_show show variant 2>/dev/null | head -1)"
+  printf '%-40s %-8s %-9s %-8s %s\n' "特性" "特性表" "内核配置" "回执" "判定"
+  echo "--------------------------------------------------------------------------------"
+  sel_features | while IFS= read -r _fn; do
+    _fc=$(sel_cmd_of "$_fn")
+    _feat=no; hs_susfs_feature "$_fn" && _feat=yes
+    _kcfg=$(hs_kernel_config_state "$_fn")
+    if [ -n "$_fc" ]; then _rc=$(hs_susfs_receipt "$_fc"); else _rc=n/a; fi
+    _v=$(hs_susfs_capability "$_fn" "$_fc")
+    case "$_v" in
+      supported) _vt="已编译" ;;
+      cli-confirmed) _vt="有回执/特性表未列" ;;
+      kconfig-only) _vt="仅配置可见" ;;
+      not-compiled) _vt="内核不支持" ;;
+      *) _vt="未知" ;;
+    esac
+    printf '%-40s %-8s %-9s %-8s %s\n' "$_fn" "$_feat" "$_kcfg" "$_rc" "$_vt"
+  done
+  echo "--------------------------------------------------------------------------------"
+  echo "selinux_hide=$(hs_susfs_capability CONFIG_KSU_SUSFS_SELINUX_HIDE) —— 决定 #2/#3 能否在内核面被遮蔽"
+  echo "--------------------------------------------------------------------------------"
+  echo "路径层支持（add_sus_path 适用范围）"
+  printf '  %-34s %s\n' "/data（含 /data/adb、/data/local/tmp）" "supported"
+  printf '  %-34s %s\n' "/system、/system_ext、/vendor" "unsupported（system 挂载层不受 SUSFS 管辖）"
+  printf '  %-34s %s\n' "/product、/apex、/odm" "unsupported（同上，记录但跳过且不计入 verdict）"
+  _unsup_now=$(sel_unsupported_existing_paths | tr '\n' ' ')
+  [ -n "$_unsup_now" ] && echo "  当前期望清单命中不支持: $_unsup_now"
+}
+
+sel_cap_json() {
+  printf '{"ok":true,"susfs":%s,"susfs_version":"%s","variant":"%s","features":['     "$(sel_bool "$(hs_susfs_present && echo 1)")"     "$(hs_json_safe "$(hs_susfs_ver)")"     "$(hs_json_safe "$(hs_susfs_show show variant 2>/dev/null | head -1)")"
+  _first=1
+  sel_features | while IFS= read -r _fn; do
+    _fc=$(sel_cmd_of "$_fn")
+    _feat=no; hs_susfs_feature "$_fn" && _feat=yes
+    _kcfg=$(hs_kernel_config_state "$_fn")
+    if [ -n "$_fc" ]; then _rc=$(hs_susfs_receipt "$_fc"); else _rc=n/a; fi
+    _v=$(hs_susfs_capability "$_fn" "$_fc")
+    [ "$_first" = "0" ] && printf ','
+    _first=0
+    printf '{"name":"%s","enabled_features":%s,"kconfig":"%s","receipt":"%s","verdict":"%s"}'       "$_fn" "$(sel_bool "$_feat")" "$_kcfg" "$_rc" "$_v"
+  done
+  printf '],"path_layers":{"supported":["/data"],"unsupported":["/system","/system_ext","/vendor","/product","/apex","/odm"],"note":"system 挂载层不受 SUSFS 管辖：add_sus_path 会被拒，记录但跳过且不计入 verdict"},'
+  printf '"unsupported_paths":['
+  _uf=1
+  for _up in $(sel_unsupported_existing_paths); do
+    [ "$_uf" = "0" ] && printf ','
+    _uf=0
+    printf '"%s"' "$_up"
+  done
+  printf ']}\n'
+}
+
+# ------------------------------------------------------------------ sus_path
+sel_suspath_apply() { # dry
+  _dry="$1"
+  _cur=$(hs_susfs_suspath_paths | awk 'NF && !s[$0]++')
+  _n_added=0; _n_present=0; _n_skip=0; _n_fail=0; _n_unsup=0
+  for _p in $(sel_all_paths); do
+    [ -n "$_p" ] || continue
+    if [ ! -e "$_p" ]; then
+      _n_skip=$((_n_skip+1))
+      sel_record "sus_path:$_p" persist skipped "路径不存在，跳过（SUSFS 要求已存在）"
+      continue
+    fi
+    if ! sel_path_supported "$_p"; then
+      _n_unsup=$((_n_unsup+1))
+      sel_record "sus_path:$_p" persist unsupported "system 挂载层不受 SUSFS 管辖（add_sus_path 会被拒），跳过且不计入 verdict"
+      continue
+    fi
+    if echo "$_cur" | grep -Fxq "$_p"; then
+      _n_present=$((_n_present+1))
+      sel_record "sus_path:$_p" persist present "已在持久化配置中（幂等跳过）"
+    elif [ "$_dry" = "1" ]; then
+      _n_added=$((_n_added+1))
+      sel_record "sus_path:$_p" persist dry-run "将写入持久化配置"
+    else
+      _lp=""
+      [ "$(hs_cfg SELHARDEN_SUS_PATH_LOOP 0)" = "1" ] && _lp=loop
+      if hs_susfs_suspath_add "$_p" "$_lp"; then
+        _n_added=$((_n_added+1))
+        sel_note_ours "$_p"
+        sel_record "sus_path:$_p" persist added "config sus_path add 成功"
+      else
+        _n_fail=$((_n_fail+1))
+        sel_record "sus_path:$_p" persist failed "config sus_path add 失败"
+      fi
+    fi
+    [ "$_dry" = "1" ] && continue
+    if hs_susfs_suspath_runtime_add "$_p"; then
+      sel_record "sus_path:$_p" runtime on "add_sus_path rc=0（仅对 umount 标记且 uid>=10000 进程生效）"
+    else
+      _n_fail=$((_n_fail+1))
+      sel_record "sus_path:$_p" runtime failed "add_sus_path 失败"
+    fi
+  done
+  SEL_N_ADDED=$_n_added; SEL_N_PRESENT=$_n_present; SEL_N_SKIP=$_n_skip; SEL_N_FAIL=$_n_fail
+  SEL_N_UNSUPPORTED=$_n_unsup
+}
+
+# ------------------------------------------------------------------ bootconfig
+sel_bootconfig_apply() { # dry
+  _dry="$1"
+  if [ "$(hs_cfg SELHARDEN_BOOTCONFIG 1)" != "1" ]; then
+    sel_record bootconfig apply skipped "SELHARDEN_BOOTCONFIG=0，跳过"
+    SEL_BC=off
+    return 0
+  fi
+  _cap=$(hs_susfs_capability CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG CMD_SUSFS_SET_CMDLINE_OR_BOOTCONFIG)
+  case "$_cap" in
+    supported|cli-confirmed|kconfig-only) ;;
+    *) sel_record bootconfig apply skipped "内核不支持 spoof_cmdline_or_bootconfig（$_cap ）"; SEL_BC=unsupported; return 0 ;;
+  esac
+  _f="$HS_BASE/bootconfig.spoof"
+  _old=""
+  [ -f "$_f" ] && _old=$(hs_sha256 "$_f")
+  if [ "$_dry" = "1" ]; then
+    sel_record bootconfig build dry-run "将生成 $_f"; SEL_BC=dry-run; return 0
+  fi
+  if hs_bootconfig_gen "$_f"; then
+    _new=$(hs_sha256 "$_f")
+    if [ -n "$_old" ] && [ "$_old" = "$_new" ]; then
+      sel_record bootconfig build present "内容未变（幂等）"
+    else
+      _sz=$(wc -c < "$_f" | tr -d ' ')
+      sel_record bootconfig build written "已生成 $_sz 字节"
+    fi
+  else
+    sel_record bootconfig build failed "生成失败"
+    SEL_BC=failed
+    return 1
+  fi
+  _prev_persist=$(hs_susfs_bootconfig_list 2>/dev/null | tr -d '"' | head -1)
+  sel_flag_has BOOTCONFIG_PREV || sel_flag_set BOOTCONFIG_PREV "$_prev_persist"
+  if hs_susfs set_cmdline_or_bootconfig "$_f"; then
+    sel_flag_set BOOTCONFIG_APPLIED 1
+    sel_record bootconfig runtime on "set_cmdline_or_bootconfig rc=0"
+  else
+    sel_record bootconfig runtime failed "set_cmdline_or_bootconfig 失败"
+  fi
+  if hs_susfs_bootconfig_list | grep -Fq "$_f"; then
+    sel_record bootconfig persist present "持久化配置已含该路径"
+  elif hs_susfs config cmdline_or_bootconfig add "$_f"; then
+    sel_record bootconfig persist added "已写入持久化配置"
+  else
+    sel_record bootconfig persist failed "config cmdline_or_bootconfig add 失败"
+  fi
+  SEL_BC=$(hs_bootconfig_state "$_f")
+}
+
+# ------------------------------------------------------------------ open_redirect（实验，默认关闭）
+sel_open_redirect_apply() { # dry
+  _dry="$1"
+  _cap=$(hs_susfs_capability CONFIG_KSU_SUSFS_OPEN_REDIRECT CMD_SUSFS_ADD_OPEN_REDIRECT)
+  case "$_cap" in
+    supported|cli-confirmed|kconfig-only) ;;
+    *) sel_record open_redirect apply skipped "内核不支持 open_redirect（$_cap ）"; SEL_OR=unsupported; return 0 ;;
+  esac
+  _t=$(hs_cfg SELHARDEN_OR_TARGET "/sys/fs/selinux/policy")
+  _to=$(hs_cfg SELHARDEN_OR_REDIRECT "")
+  _sch=$(hs_cfg SELHARDEN_OR_SCHEME 3)
+  if [ -z "$_to" ]; then
+    sel_record open_redirect apply skipped "未配置 SELHARDEN_OR_REDIRECT（默认关闭）"
+    SEL_OR=off
+    return 0
+  fi
+  if [ ! -e "$_t" ] || [ ! -e "$_to" ]; then
+    sel_record open_redirect apply failed "target/redirected 路径必须已存在"
+    SEL_OR=failed
+    return 1
+  fi
+  _or_cur=$(hs_susfs_or_list 2>/dev/null | awk -F'"' '/target_path/ { print $4 }')
+  if echo "$_or_cur" | grep -Fxq "$_t"; then
+    sel_record open_redirect apply present "持久化配置已有该 target（幂等跳过）"
+    SEL_OR=present
+    return 0
+  fi
+  if [ "$_dry" = "1" ]; then
+    sel_record open_redirect apply dry-run "将注册 $_t -> $_to ($_sch)"
+    SEL_OR=dry-run
+    return 0
+  fi
+  if hs_susfs add_open_redirect "$_t" "$_to" "$_sch"; then
+    hs_susfs config open_redirect add "$_t" "$_to" "$_sch" >/dev/null 2>&1
+    sel_flag_set OPEN_REDIRECT_TARGET "$_t"
+    sel_record open_redirect apply added "已注册（SUSFS 无 remove，清除需重启；对 #2/#3 无效）"
+    SEL_OR=added
+  else
+    sel_record open_redirect apply failed "add_open_redirect 失败（可能已注册或路径权限不符）"
+    SEL_OR=failed
+  fi
+}
+
+# ------------------------------------------------------------------ apply
+cmd_apply() {
+  _dry=0; _or=0
+  for _a in "$@"; do
+    case "$_a" in
+      --dry-run) _dry=1 ;;
+      --with-open-redirect) _or=1 ;;
+      --quiet) _QUIET=1 ;;
+    esac
+  done
+  mkdir -p "$HS_STATE" "$HS_BASE/logs" 2>/dev/null
+  sel_tsv_reset
+  if ! hs_susfs_present; then
+    sel_record susfs probe unavailable "未找到 ksu_susfs 可执行文件"
+    hs_log warn "selharden: SUSFS 不可用，跳过（#2/#3 属内核面，本就无法在用户态遮蔽）"
+    if [ "$_QUIET" = "1" ]; then echo unavailable; else echo "SUSFS 不可用：selharden 全部动作跳过（verdict=unavailable）"; fi
+    return 0
+  fi
+
+  SEL_N_ADDED=0; SEL_N_PRESENT=0; SEL_N_SKIP=0; SEL_N_FAIL=0; SEL_N_UNSUPPORTED=0
+  SEL_BC=off; SEL_OR=off
+  sel_suspath_apply "$_dry"
+  sel_bootconfig_apply "$_dry"
+  if [ "$_or" = "1" ] || [ "$(hs_cfg SELHARDEN_OPEN_REDIRECT 0)" = "1" ]; then
+    sel_open_redirect_apply "$_dry"
+  else
+    sel_record open_redirect apply skipped "实验开关关闭（--with-open-redirect 开启）"
+    SEL_OR=off
+  fi
+
+  _want=$(sel_existing_paths | wc -l | tr -d ' ')
+  _have=0
+  _cur2=$(hs_susfs_suspath_paths)
+  for _p in $(sel_existing_paths); do
+    echo "$_cur2" | grep -Fxq "$_p" && _have=$((_have+1))
+  done
+  _bc_ok=0
+  case "$SEL_BC" in ok|unsupported) _bc_ok=1 ;; esac
+  if [ "$_dry" = "1" ]; then
+    _verdict=dry-run
+  elif [ "$SEL_N_FAIL" -gt 0 ] || [ "$SEL_OR" = "failed" ]; then
+    _verdict=partial
+  elif [ "$_want" -gt 0 ] && [ "$_have" -eq "$_want" ] && [ "$_bc_ok" = "1" ]; then
+    _verdict=on
+  else
+    _verdict=partial
+  fi
+
+  if [ "$_dry" = "0" ]; then
+    hs_state_set L_SELHARDEN "$_verdict"
+    hs_state_set SELHARDEN_TS "$(date +%s)"
+    hs_state_set SELHARDEN_COVER "$_have/$_want"
+  fi
+  hs_log info "selharden: sus_path 新增=$SEL_N_ADDED 已存在=$SEL_N_PRESENT 跳过=$SEL_N_SKIP 失败=$SEL_N_FAIL 不支持=$SEL_N_UNSUPPORTED 覆盖=$_have/$_want bootconfig=$SEL_BC open_redirect=$SEL_OR verdict=$_verdict"
+  if [ "$_QUIET" = "1" ]; then
+    echo "$_verdict"
+  else
+    echo "sus_path  : 新增 $SEL_N_ADDED / 已存在 $SEL_N_PRESENT / 跳过 $SEL_N_SKIP / 失败 $SEL_N_FAIL / 不支持 $SEL_N_UNSUPPORTED （system 层，不影响 verdict）"
+    echo "覆盖率    : $_have/$_want （仅统计可下发路径；期望清单见 hidesu selharden paths）"
+    echo "bootconfig: $SEL_BC    open_redirect: $SEL_OR （实验，默认关闭）"
+    echo "SELinux   : selinux_hide=$(hs_susfs_capability CONFIG_KSU_SUSFS_SELINUX_HIDE) → #2/#3 属内核策略面，本模块只上报不遮蔽"
+    echo "verdict   : $_verdict"
+  fi
+}
+
+# ------------------------------------------------------------------ verify
+sel_verify_data() {
+  SEL_VERDICT=unavailable
+  SEL_COVER="0/0"; SEL_COVER_N=0; SEL_MISSING=""
+  SEL_BC=missing; SEL_BC_ALIGNED=0; SEL_OR_N=0
+  SEL_CTX=""; SEL_ACCESS=unknown; SEL_EXPOSED=0
+  SEL_ORACLE_CTRL=skip; SEL_ORACLE_SENT=skip
+  SEL_ZYG_PID=""; SEL_ZYG_CTX=""; SEL_LSP=0
+  SEL_UNSUP=""
+  if ! hs_susfs_present; then return 0; fi
+
+  _cur=$(hs_susfs_suspath_paths | awk 'NF && !s[$0]++')
+  _want=0; _have=0; _missing=""
+  for _p in $(sel_existing_paths); do
+    _want=$((_want+1))
+    if echo "$_cur" | grep -Fxq "$_p"; then _have=$((_have+1)); else _missing="$_missing $_p"; fi
+  done
+  SEL_COVER="$_have/$_want"
+  SEL_COVER_N=$_want
+  SEL_MISSING=$(echo "$_missing" | sed 's/^ *//')
+  SEL_UNSUP=$(sel_unsupported_existing_paths | tr '\n' ' ')
+
+  _bc_cap=$(hs_susfs_capability CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG CMD_SUSFS_SET_CMDLINE_OR_BOOTCONFIG)
+  _f="$HS_BASE/bootconfig.spoof"
+  if [ "$(hs_cfg SELHARDEN_BOOTCONFIG 1)" != "1" ]; then
+    SEL_BC=off
+    SEL_BC_ALIGNED=1
+  else
+  SEL_BC=$(hs_bootconfig_state "$_f")
+  fi
+  if [ "$SEL_BC" = "ok" ]; then
+    _ok=1
+    _live_src="$HS_BOOTCONFIG_SRC"
+    [ -n "$_live_src" ] || _live_src=/proc/bootconfig
+    _live=$(grep -E 'androidboot.(verifiedbootstate|flash.locked|vbmeta.device_state)' "$_live_src" 2>/dev/null)
+    echo "$_live" | grep -Fq 'verifiedbootstate = "green"' || _ok=0
+    echo "$_live" | grep -Fq 'flash.locked = "1"' || _ok=0
+    echo "$_live" | grep -Fq 'vbmeta.device_state = "locked"' || _ok=0
+    _p1=$(hs_getprop ro.boot.verifiedbootstate)
+    _p2=$(hs_getprop ro.boot.flash.locked)
+    _p3=$(hs_getprop ro.boot.vbmeta.device_state)
+    [ "$_p1" = "green" ] && [ "$_p2" = "1" ] && [ "$_p3" = "locked" ] || _ok=0
+    SEL_BC_ALIGNED=$_ok
+  elif [ "$_bc_cap" = "not-compiled" ] || [ "$_bc_cap" = "unknown" ]; then
+    SEL_BC=unsupported
+    SEL_BC_ALIGNED=1
+  fi
+
+  SEL_OR_N=$(hs_susfs_or_list 2>/dev/null | grep -c target_path)
+  [ -e /data/adb/modules/zygisk_lsposed/bin/dex2oat64 ] && SEL_LSP=1
+
+  if [ "$(id -u 2>/dev/null)" = "0" ]; then
+    _ctrl=$(hs_selinux_ctx_state u:object_r:system_data_file:s0)
+    _sent=$(hs_selinux_ctx_state u:r:chunqiu_context_oracle_sentinel:s0)
+    SEL_ORACLE_CTRL=$_ctrl
+    SEL_ORACLE_SENT=$_sent
+    if [ "$_ctrl" = "exist" ] && [ "$_sent" = "absent" ]; then
+      for _c in u:r:ksu:s0 u:object_r:ksu_file:s0 u:r:lsposed_file:s0 u:object_r:lsposed_file:s0 u:r:magisk_file:s0 u:object_r:magisk_file:s0; do
+        [ "$(hs_selinux_ctx_state "$_c")" = "exist" ] && SEL_CTX="$SEL_CTX $_c"
+      done
+      SEL_ACCESS=$(hs_selinux_access_bitmap u:r:untrusted_app:s0 u:object_r:ksu_file:s0 6)
+      [ -n "$SEL_CTX" ] && SEL_EXPOSED=1
+      [ "$SEL_ACCESS" = "ffffffff" ] && SEL_EXPOSED=1
+    fi
+  fi
+
+  _zp=$(hs_target_zygote)
+  if [ -n "$_zp" ]; then
+    SEL_ZYG_PID=$_zp
+    SEL_ZYG_CTX=$(tr -d '\000' < "/proc/$_zp/attr/current" 2>/dev/null)
+  fi
+
+  _bc_all_ok=0
+  case "$SEL_BC" in ok|unsupported) _bc_all_ok=1 ;; esac
+  if [ "$_want" -gt 0 ] && [ "$_have" -eq "$_want" ] && [ "$_bc_all_ok" = "1" ]; then
+    SEL_VERDICT=hardened
+  else
+    SEL_VERDICT=partial
+  fi
+}
+
+sel_verify_text() {
+  _zpid=$SEL_ZYG_PID; [ -n "$_zpid" ] || _zpid=none
+  _zctx=$SEL_ZYG_CTX; [ -n "$_zctx" ] || _zctx=n/a
+  echo "selharden verify"
+  echo "  SUSFS         : $(hs_susfs_ver)  selinux_hide=$(hs_susfs_capability CONFIG_KSU_SUSFS_SELINUX_HIDE)"
+  echo "  sus_path      : 覆盖 $SEL_COVER （内核只对 umount 标记且 uid>=10000 的进程生效）"
+  [ -n "$SEL_MISSING" ] && echo "  缺失          : $SEL_MISSING"
+  [ -n "$SEL_UNSUP" ] && echo "  不支持(system层): $SEL_UNSUP （跳过，不计入覆盖率/verdict）"
+  echo "  bootconfig    : $SEL_BC  与 ro.boot.* 对齐=$SEL_BC_ALIGNED （开机自动下发）"
+  echo "  open_redirect : $SEL_OR_N 条持久化（开机不自动下发；对 #2/#3 无效）"
+  if [ "$SEL_LSP" = "1" ]; then
+    if hs_susfs_suspath_paths | grep -Fxq /data/adb/modules/zygisk_lsposed; then _lsp_cov=yes; else _lsp_cov=no; fi
+    echo "  LSPosed 面    : dex2oat64 存在  已纳入 sus_path=$_lsp_cov"
+  else
+    echo "  LSPosed 面    : 无 dex2oat64 覆盖层"
+  fi
+  echo "  app_zygote    : pid=$_zpid 域=$_zctx （selinuxfs 探测执行者）"
+  echo "  SELinux 探针  : 对照=$SEL_ORACLE_CTRL 哨兵=$SEL_ORACLE_SENT 暴露=$SEL_EXPOSED"
+  [ -n "$SEL_CTX" ] && echo "  内核仍报类型  :$SEL_CTX"
+  echo "  access(ksu_file) : $SEL_ACCESS"
+  echo "  verdict       : $SEL_VERDICT"
+  echo "  剩余面        : #2 context / #3 access 为内核 avtab 实时查询，用户态无法遮蔽（需内核 selinux_hide）"
+}
+
+sel_verify_json() {
+  _ctxj=""
+  for _c in $SEL_CTX; do
+    [ -n "$_ctxj" ] && _ctxj="$_ctxj,"
+    _ctxj="$_ctxj\"$_c\""
+  done
+  _missj=""
+  for _m in $SEL_MISSING; do
+    [ -n "$_missj" ] && _missj="$_missj,"
+    _missj="$_missj\"$_m\""
+  done
+  _have_n=$(echo "$SEL_COVER" | cut -d/ -f1)
+  printf '{"ok":true,"verdict":"%s","susfs":%s,"susfs_version":"%s","selinux_hide":"%s",'     "$SEL_VERDICT" "$(sel_bool "$(hs_susfs_present && echo 1)")"     "$(hs_json_safe "$(hs_susfs_ver)")" "$(hs_susfs_capability CONFIG_KSU_SUSFS_SELINUX_HIDE)"
+  _unsupj=""
+  for _u in $SEL_UNSUP; do
+    [ -n "$_unsupj" ] && _unsupj="$_unsupj,"
+    _unsupj="$_unsupj\"$_u\""
+  done
+  printf '"sus_path":{"want":%s,"have":%s,"coverage":"%s","missing":[%s],"unsupported":[%s],"umount_scope":"only_umounted_uid_ge_10000","runtime_remove":"config_only_until_reboot"},'     "$SEL_COVER_N" "$_have_n" "$SEL_COVER" "$_missj" "$_unsupj"
+  printf '"bootconfig":{"state":"%s","aligned":%s,"persist":"auto_applied_at_boot"},' "$SEL_BC" "$(sel_bool "$SEL_BC_ALIGNED")"
+  printf '"open_redirect":{"entries":%s,"experimental":true,"persist":"config_only_not_auto_applied","removable":false,"reboot_required":true},' "$SEL_OR_N"
+  printf '"lsposed_dex2oat":%s,' "$(sel_bool "$SEL_LSP")"
+  printf '"app_zygote":{"pid":"%s","domain":"%s"},' "$SEL_ZYG_PID" "$(hs_json_safe "$SEL_ZYG_CTX")"
+  printf '"selinux_oracle":{"control":"%s","sentinel":"%s","exposed_types":[%s],"access_ksu_file":"%s","exposed":%s},'     "$SEL_ORACLE_CTRL" "$SEL_ORACLE_SENT" "$_ctxj" "$SEL_ACCESS" "$(sel_bool "$SEL_EXPOSED")"
+  printf '"residual":["item2:/sys/fs/selinux/context","item3:/sys/fs/selinux/access"]}\n'
+}
+
+cmd_verify() {
+  _json=0
+  for _a in "$@"; do [ "$_a" = "--json" ] && _json=1; done
+  mkdir -p "$HS_STATE" 2>/dev/null
+  sel_verify_data
+  if [ "$_json" = "1" ]; then sel_verify_json; else sel_verify_text; fi
+}
+
+# ------------------------------------------------------------------ status
+cmd_status() {
+  _json=0
+  for _a in "$@"; do [ "$_a" = "--json" ] && _json=1; done
+  sel_verify_data
+  if [ "$_json" = "1" ]; then
+    printf '{"ok":true,"susfs":%s,"selharden":{"verdict":"%s","ts":%s,"cover":"%s"},'       "$(sel_bool "$(hs_susfs_present && echo 1)")"       "$(hs_state_get L_SELHARDEN 2>/dev/null || echo unknown)"       "$(hs_state_get SELHARDEN_TS 2>/dev/null || echo 0)"       "$(hs_state_get SELHARDEN_COVER 2>/dev/null || echo -)"
+    printf '"live":{"sus_path":"%s","bootconfig":"%s","open_redirect":%s},' "$SEL_COVER" "$SEL_BC" "$SEL_OR_N"
+    printf '"capability":{'
+    _first=1
+    sel_features | while IFS= read -r _fn; do
+      _fc=$(sel_cmd_of "$_fn")
+      _v=$(hs_susfs_capability "$_fn" "$_fc")
+      [ "$_first" = "0" ] && printf ','
+      _first=0
+      printf '"%s":"%s"' "$_fn" "$_v"
+    done
+    printf '}}\n'
+  else
+    echo "selharden 状态"
+    echo "  上次结果 : $(hs_state_get L_SELHARDEN 2>/dev/null || echo unknown)  覆盖 $(hs_state_get SELHARDEN_COVER 2>/dev/null || echo -)  ts=$(hs_state_get SELHARDEN_TS 2>/dev/null || echo 0)"
+    echo "  当前实测 : sus_path $SEL_COVER  bootconfig $SEL_BC  open_redirect $SEL_OR_N 条"
+    echo "  持久化   : sus_path=配置+开机下发(运行期需补发)  bootconfig=开机自动下发  open_redirect=仅配置不自动下发"
+    echo "  SELinux  : selinux_hide=$(hs_susfs_capability CONFIG_KSU_SUSFS_SELINUX_HIDE)（未编译则 #2/#3 只能上报）"
+  fi
+}
+
+# ------------------------------------------------------------------ revert
+cmd_revert() {
+  _allor=0
+  for _a in "$@"; do [ "$_a" = "--all-open-redirect" ] && _allor=1; done
+  if ! hs_susfs_present; then echo "SUSFS 不可用，无可回滚项"; return 0; fi
+  _n=0; _rm_runtime=no
+  if hs_susfs_cmd rm_sus_path; then _rm_runtime=yes; fi
+  if [ -f "$SELH_PATHS" ]; then
+    while IFS= read -r _p; do
+      [ -n "$_p" ] || continue
+      [ "$_rm_runtime" = "yes" ] && hs_susfs rm_sus_path "$_p" >/dev/null 2>&1
+      if hs_susfs_suspath_remove "$_p"; then
+        _n=$((_n+1))
+        hs_log info "selharden revert: 移除持久化 sus_path $_p"
+      fi
+    done < "$SELH_PATHS"
+  fi
+  _bc_prev=$(sel_flag_get BOOTCONFIG_PREV)
+  if [ "$(sel_flag_get BOOTCONFIG_APPLIED)" != "1" ]; then
+    hs_log info "selharden revert: 本次未改动 bootconfig，跳过还原（避免误清既有配置）"
+  elif [ -n "$_bc_prev" ] && [ "$_bc_prev" != '""' ]; then
+    hs_susfs set_cmdline_or_bootconfig "$_bc_prev" >/dev/null 2>&1
+    hs_susfs config cmdline_or_bootconfig add "$_bc_prev" >/dev/null 2>&1
+    hs_log info "selharden revert: bootconfig 恢复为原值 $_bc_prev"
+  else
+    hs_susfs set_cmdline_or_bootconfig "" >/dev/null 2>&1
+    hs_susfs config cmdline_or_bootconfig remove >/dev/null 2>&1
+  fi
+  if [ "$_allor" = "1" ]; then
+    hs_susfs_or_list | awk -F'"' '/target_path/ { print $4 }' | while IFS= read -r _t; do
+      [ -n "$_t" ] || continue
+      hs_susfs config open_redirect remove "$_t" >/dev/null 2>&1
+      hs_log info "selharden revert: 移除持久化 open_redirect $_t （内核侧需重启清除）"
+    done
+  fi
+  rm -f "$SELH_PATHS" "$SELH_FLAGS"
+  hs_state_set L_SELHARDEN off
+  hs_state_set SELHARDEN_COVER "0/0"
+  hs_log info "selharden revert: 移除 $_n 条持久化 sus_path（runtime_rm=$_rm_runtime ）"
+  echo "OK reverted persisted=$_n runtime_rm=$_rm_runtime reboot_required=1 note=open_redirect 无 remove 只能重启；sus_path 持久化可移除"
+}
+
+cmd_paths() { sel_existing_paths; }
+
+usage() {
+  cat <<'EOT'
+hidesu selharden —— SELinux / SUSFS 面加固（只做能验证的部分）
+
+  selharden cap [--json]        能力矩阵：特性表 / /proc/config.gz / dmesg 回执 三方判定
+  selharden apply [--dry-run]   下发 sus_path + 对齐 bootconfig（幂等）
+        --with-open-redirect    实验开关（默认关闭；SUSFS 无 remove，清除需重启；对 #2/#3 无效）
+        --quiet                 仅输出一层状态（on|partial|unavailable），供 hidesu apply 汇总
+  selharden verify [--json]     实测覆盖率 / bootconfig / oracle 暴露面 / app_zygote / LSPosed 面
+  selharden status [--json]     上次结果 + 当前实测 + 三类配置的持久化语义
+  selharden revert              移除持久化 sus_path / bootconfig 配置；--all-open-redirect 清理残留
+  selharden paths               列出会下发的期望路径（存在项）
+
+边界：春秋 #2/#3 走 /sys/fs/selinux/context 与 /access 的内核实时查询（avtab 规则级），
+      属内核策略面；「净化 policy 文件 + open_redirect」已被真机实验证伪（docs/07 §六），
+      本命令不实现该路线，也不承诺消掉这两项；能收敛的是 sus_path 覆盖到的痕迹面。
+EOT
+}
+
+case "$1" in
+  cap)    shift; if [ "$1" = "--json" ]; then sel_cap_json; else sel_cap_text; fi ;;
+  apply)  shift; cmd_apply "$@" ;;
+  verify) shift; cmd_verify "$@" ;;
+  status) shift; cmd_status "$@" ;;
+  revert) shift; cmd_revert "$@" ;;
+  paths)  cmd_paths ;;
+  *) usage ;;
+esac

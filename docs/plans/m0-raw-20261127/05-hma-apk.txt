@@ -1,0 +1,11 @@
+===dumpsys-hma===
+    codePath=/data/app/~~dbi5BGiVKB0fRgeJHg2yLA==/org.frknkrc44.hma_oss-n87vwUtjeXtMIio_aq-u5Q==
+    versionName=oss-177
+    lastUpdateTime=2026-11-27 14:19:20
+    installerPackageName=null
+    pkgFlags=[ HAS_CODE ALLOW_CLEAR_USER_DATA ALLOW_BACKUP ]
+      firstInstallTime=2026-11-27 14:19:20
+===pm-path===
+package:/data/app/~~dbi5BGiVKB0fRgeJHg2yLA==/org.frknkrc44.hma_oss-n87vwUtjeXtMIio_aq-u5Q==/base.apk
+===pm-list-hma===
+package:org.frknkrc44.hma_oss

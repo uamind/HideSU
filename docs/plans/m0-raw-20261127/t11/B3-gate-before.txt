@@ -1,0 +1,20 @@
+===gate-no-wl===
+partial
+rc=0
+===ts-status-no-wl===
+TrickyStore : 已安装 v1.4.1 (245-72b2e84-release)（启用）
+target.txt  : 7 行
+  com.android.vending
+  com.chunqiunativecheck
+  com.google.android.gms
+  com.zhenxi.hunter
+  icu.nullptr.nativetest
+  io.github.vvb2060.keyattestation
+  io.github.vvb2060.mahoshojo
+keybox      : 存在（sha256=57ff10ee68b76aecf7760da9bb3bba621d8509d8196e10a22d89aa8371cbb849）⚠ 正在使用软件 keybox（未命中白名单/白名单为空）
+keybox 预置 : /data/adb/hidesu/config/keybox.xml（已放）
+keybox 白名单: /data/adb/hidesu/config/keybox_whitelist（有效条目 0）
+提示        : 检测到预置 keybox —— 执行 hidesu keybox adopt 完成绑定
+TEESim      : 已安装 v4.0 (76-06f9f2e-release)
+S2 标记     : PARTIAL（软件 keybox（未命中 sha256 白名单））
+备份        : /data/adb/tricky_store/target.txt.hidesu-bak

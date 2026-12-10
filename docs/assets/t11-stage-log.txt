@@ -1,0 +1,16 @@
+2026-11-27 09:53:31 [info] stage resume: 续跑 S3 (重启已完成, boot_id 已变)
+续跑结果: S3 partial -> 当前阶段 S3
+2026-11-27 10:29:12 [info] stage resume: 续跑 S2 (重启已完成, boot_id 已变)
+续跑结果: S2 done -> 当前阶段 S2
+流水线继续: S3 -> S5
+阶段流水线: S3 -> S5 (dry_run=0, B1 全自动重启)
+---- 执行 S3 ----
+grep: bad regex '^\S+ \[(info|warn)\]|^\{': trailing backslash (\)
+   => S3 done
+---- 执行 S4 ----
+grep: bad regex '^\S+ \[(info|warn)\]|^\{': trailing backslash (\)
+   => S4 done
+---- 执行 S5 ----
+grep: bad regex '^\S+ \[(info|warn)\]|^\{': trailing backslash (\)
+   => S5 done
+阶段流水线结束: 当前 DONE / 下一阶段 DONE / 重启已用 1/5

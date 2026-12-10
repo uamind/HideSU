@@ -1,0 +1,1418 @@
+#!/system/bin/sh
+###############################################################################
+# HideSU 主控 CLI
+#   hidesu apply            一键隐藏（全栈）
+#   hidesu revert           一键还原
+#   hidesu status [--json]  状态
+#   hidesu check  [--json]  56 项自检
+#   hidesu selharden ...    SELinux/SUSFS 面加固（能力矩阵 / sus_path / bootconfig）
+#   hidesu deps <list|ensure|install ID>
+###############################################################################
+MODDIR=${0%/*}
+MODDIR=${MODDIR%/bin}
+[ -d "$MODDIR" ] || MODDIR=/data/adb/modules/hidesu_oneshot
+. "$MODDIR/bin/lib.sh"
+BIN="$MODDIR/bin"
+
+usage() {
+  cat <<'EOT'
+HideSU 一键隐身 v3.0.2
+  hidesu apply              应用全栈隐身
+  hidesu revert             还原并回滚属性
+  hidesu status [--json]    查看状态
+  hidesu check [--json]     运行自检
+  hidesu hma status         查看 HMA 黑名单注入状态
+  hidesu hma apply          把 root 痕迹包写进 HMA 黑名单（--force=补配全链 apply+scope+持久校验）
+  hidesu hma list           列出将被隐藏的包
+  hidesu hma revert         从备份还原 HMA 配置
+  hidesu hma scope          往 HMA scope 注入检测器作用域（新机必做，见计划书 16 §4.3）
+  hidesu ts status          TrickyStore / TEESim 配置链状态（target.txt / keybox / S2 标记）
+  hidesu ts targets         幂等写 TrickyStore target.txt（重复执行不重复追加）
+  hidesu ts enable          删除 TrickyStore 的 disable 标记（启用，需重启生效）
+  hidesu ts keybox          校验 keybox.xml 是否已生成
+  hidesu ts gate            S2 门禁判定（keybox-ok/need-reboot/partial/ts-missing）
+  hidesu keybox adopt [PATH]  校验并回填 keybox（PB-02 方案 B：白名单校验→搬运 TrickyStore→白名单回填完整 64hex）
+  hidesu pif status         PIF 指纹来源与注入状态
+  hidesu pif apply          生成 custom.pif.json/.prop 注入 playintegrityfix
+  hidesu pif source         本次会用的指纹来源（自定义 / 内置默认）
+  hidesu pif revert         还原注入前的 PIF 配置备份
+  hidesu config export FILE 导出整份配置 profile（单行 JSON，不含 keybox）
+  hidesu config import FILE 导入 profile（version=1 校验+按序回放，坏输入零残留）
+  hidesu fgprio status      查看 fgetpriority 内核模块状态
+  hidesu fgprio load        手动加载 fgetpriority
+  hidesu selharden ...      SELinux/SUSFS 面加固（cap/apply/verify/status/revert/paths）
+  hidesu deps list          依赖清单
+  hidesu deps ensure        补齐缺失依赖
+  hidesu deps install ID    安装指定依赖
+  hidesu deps stage S0..S5  按阶段安装（幂等；--dry-run 只探测）
+  hidesu deps stage status  阶段状态（单行 JSON）
+  hidesu stage              阶段进度（含上次重启续跑结果）
+  hidesu stage run          全自动跑完流水线（B1：阶段间自动重启）
+  hidesu stage resume       续跑被重启中断的阶段（service.sh 开机自动调用）
+  hidesu stage abort        清除待重启/失败标记
+  hidesu stage --json       阶段进度 JSON（WebUI 用）
+  hidesu softreboot         软重启（soft-only：只发 ksud soft-reboot，未生效只重发，不降级）
+  hidesu softreboot --wait N --dry-run                      指定等待秒数/演练
+  hidesu mode               查看运行模式（重启策略 + 临时 root）
+  hidesu mode temp          临时 root：全程软重启，整机重启不再可能（不降级）
+  hidesu mode persist       持久 root：允许 soft>full>force 降级
+  hidesu bootfix            bootconfig 与 ro.boot.* 对齐（消除自一致性差异）
+  hidesu target add PKG     添加遮蔽目标
+  hidesu target del PKG     移除遮蔽目标
+  hidesu target list        列出目标
+  hidesu log                最近日志
+  hidesu reboot             重启（soft-only 下自动改为软重启）
+EOT
+}
+
+# ---------------------------------------------------------------- 属性层
+apply_props() {
+  mkdir -p "$HS_BASE/backup"
+  BK="$HS_BASE/backup/props.bak"
+  : > "$BK.tmp"
+  _ok=0; _fail=0
+  while IFS='=' read -r k v; do
+    case "$k" in ''|'#'*) continue;; esac
+    cur=$(hs_getprop "$k")
+    printf '%s=%s\n' "$k" "$cur" >> "$BK.tmp"
+    if hs_resetprop "$k" "$v"; then
+      _ok=$((_ok+1))
+    else
+      _fail=$((_fail+1))
+      hs_log warn "属性写入失败: $k=$v"
+    fi
+  done <<EOF
+ro.debuggable=$(hs_cfg SPOOF_DEBUGGABLE 0)
+ro.secure=$(hs_cfg SPOOF_SECURE 1)
+ro.build.tags=$(hs_cfg SPOOF_BUILD_TAGS release-keys)
+ro.build.type=$(hs_cfg SPOOF_BUILD_TYPE user)
+ro.boot.verifiedbootstate=$(hs_cfg SPOOF_VERIFIED_BOOT green)
+ro.boot.flash.locked=$(hs_cfg SPOOF_FLASH_LOCKED 1)
+ro.boot.vbmeta.device_state=$(hs_cfg SPOOF_VBMETA_STATE locked)
+ro.force.debuggable=0
+ro.adb.secure=1
+ro.kernel.qemu=0
+EOF
+  mv -f "$BK.tmp" "$BK"
+  hs_log info "属性层: 成功 $_ok 项 / 失败 $_fail 项"
+  [ "$_fail" -eq 0 ] && echo "on" || echo "partial"
+}
+
+revert_props() {
+  BK="$HS_BASE/backup/props.bak"
+  [ -f "$BK" ] || { echo skip; return; }
+  while IFS='=' read -r k v; do
+    case "$k" in ''|'#'*) continue;; esac
+    [ -n "$v" ] && hs_resetprop "$k" "$v"
+  done < "$BK"
+  hs_log info "属性已回滚"
+}
+
+# ---------------------------------------------------------------- SUSFS 层
+apply_susfs() {
+  if ! hs_susfs_present; then
+    hs_log warn "SUSFS 不可用：路径遮蔽降级（需内核支持）"
+    echo "unavailable"
+    return
+  fi
+  hs_susfs enable_sus_version
+  hs_susfs hide_sus_mnts_for_non_su_procs 1
+  _n=0
+  for p in $(echo "$(hs_hide_paths)" | tr ',' ' '); do
+    [ -e "$p" ] || continue
+    hs_susfs add_sus_path "$p" && _n=$((_n+1))
+  done
+  for p in /data/adb/hidesu "$MODDIR" /data/adb/modules/hidesu_oneshot; do
+    hs_susfs add_sus_path "$p" && _n=$((_n+1))
+  done
+  for p in /data/adb/modules /data/adb/ksu /data/adb/magisk; do
+    hs_susfs set_umount "$p" 1
+  done
+  hs_log info "SUSFS 层: 已遮蔽 $_n 条路径"
+  echo "on"
+}
+
+revert_susfs() {
+  hs_susfs_present || return 0
+  # v2.4.0 无 rm_sus_path 子命令：持久化配置用 config sus_path remove，
+  # 运行期内核标记只能重启清除（docs/07 §九）
+  for p in $(echo "$(hs_hide_paths)" | tr ',' ' '); do
+    hs_susfs_suspath_remove "$p"
+  done
+  for p in /data/adb/hidesu "$MODDIR" /data/adb/modules/hidesu_oneshot; do
+    hs_susfs_suspath_remove "$p"
+  done
+  hs_log info "SUSFS 路径遮蔽已撤销（持久化；运行期标记随重启清除）"
+}
+
+# ---------------------------------------------------------------- 挂载层
+apply_mount() {
+  _state="on"
+  # 实测结论（2026-11-30 真机 A/B）：Zygisk-Assistant 的 denylist 强制卸载会让
+  # 春秋 4.6.4 的 mount 探针拿到 EACCES -> 新增「挂载间隙」(inconsistent_mount_*)。
+  # 停用后该项消失且其余隐藏层不受影响，故这里主动停用并留痕（可手工重新 enable）。
+  _za_off=0
+  for _zam in zygisk-assistant zygisk-assistant-ksu; do
+    if hs_mod_enabled "$_zam"; then
+      : > "/data/adb/modules/$_zam/disable" 2>/dev/null && _za_off=1
+      hs_log warn "挂载层: 已停用 Zygisk-Assistant（它的强制卸载会触发春秋「挂载间隙」，重启生效）"
+    fi
+  done
+  [ "$_za_off" = "1" ] || hs_log info "挂载层: Zygisk-Assistant 未启用（规避「挂载间隙」，改由 SUSFS 路径遮蔽承担）"
+  if hs_mod_enabled zygisksu || hs_mod_enabled zygisk-next; then
+    hs_log info "挂载层: Zygisk-Next 已就绪"
+  else
+    hs_log warn "挂载层: Zygisk 未启用，App 列表与注入类隐藏失效"
+  fi
+  echo "$_state"
+}
+
+# ---------------------------------------------------------------- 应用可见性层
+apply_apps() {
+  if hs_mod_enabled tricky_store && [ -d /data/adb/tricky_store ]; then
+    T="/data/adb/tricky_store/target.txt"
+    touch "$T"
+    grep -q '^com.google.android.gms$' "$T" 2>/dev/null || echo com.google.android.gms >> "$T"
+    for p in $(hs_targets); do
+      [ -z "$p" ] && continue
+      grep -qx "$p" "$T" 2>/dev/null || echo "$p" >> "$T"
+    done
+    sort -u "$T" -o "$T" 2>/dev/null
+    hs_log info "完整性层: TrickyStore target.txt 已写入目标: $(hs_targets)"
+  fi
+
+  mkdir -p "$HS_BASE/templates"
+  {
+    echo "# HideSU 生成的 HMA 拦截建议"
+    echo "# 将下列包名加入 HMA -> 模板 -> 使应用不可见（对目标 App）"
+    hs_targets | tr ' ' '\n'
+    echo org.lsposed.manager
+    echo com.topjohnwu.magisk
+    echo me.weishu.kernelsu
+    echo com.rifsxd.ksunext
+    echo io.github.vvb2060.magisk
+  } > "$HS_BASE/templates/hma-whitelist.txt"
+
+  # M0 附加发现 A：实装包为 org.frknkrc44.hma_oss，旧包名 com.tsng.hidemyapplist 仅作兼容
+  if hs_pkg_installed org.frknkrc44.hma_oss || hs_pkg_installed com.tsng.hidemyapplist; then
+    hs_log info "应用层: HMA 已安装，模板已生成: $HS_BASE/templates/hma-whitelist.txt"
+    echo "on"
+  else
+    hs_log warn "应用层: HMA 未安装，App 列表遮蔽待补齐"
+    echo "partial"
+  fi
+}
+
+# ---------------------------------------------------------------- 完整性层
+apply_integrity() {
+  _s="off"
+  if hs_mod_enabled tricky_store; then
+    if [ -s /data/adb/tricky_store/keybox.xml ]; then _s="on"; else _s="partial"; fi
+  fi
+  if hs_mod_enabled playintegrityfix; then
+    hs_log info "完整性层: PlayIntegrityFork 已安装"
+  else
+    hs_log warn "完整性层: PIF 未安装，Play Integrity 判定不可控"
+  fi
+  echo "$_s"
+}
+
+# ---------------------------------------------------------------- 命令
+cmd_apply() {
+  hs_log info "===== HideSU apply 开始 ====="
+  mkdir -p "$HS_BASE/state" "$HS_BASE/logs" "$HS_BASE/cache" "$HS_BASE/backup" "$HS_BASE/templates"
+
+  # 目标包自动识别：配置里还是占位名时，按关键词从包列表里捞一个
+  _cur=$(hs_targets)
+  case "$_cur" in
+    *com.chunqiu.detector*|"")
+      _auto=$(pm list packages 2>/dev/null | sed 's/^package://' | grep -iE 'chunqiu|cqjc|chunqiucheck' | head -1)
+      if [ -n "$_auto" ]; then
+        hs_cfg_set TARGETS "$_auto"
+        hs_log info "目标: 自动识别到 $_auto"
+      else
+        hs_log warn "目标: 未识别到春秋包名，沿用 $_cur （可 hidesu target add 手动指定）"
+      fi
+      ;;
+  esac
+  L0="off"
+  if [ "$(hs_cfg AUTO_DEPS 1)" = "1" ]; then
+    L0=$(sh "$BIN/depfetch" ensure 2>&1 | tail -1)
+  fi
+  L1=$(apply_susfs | tail -1)
+  L1B=$(sh "$BIN/selharden" apply --quiet 2>/dev/null | tail -1)
+  [ -z "$L1B" ] && L1B=off
+  case "$L1:$L1B" in
+    on:on) L1=on ;;
+    unavailable:*) L1=unavailable ;;
+    *) L1=partial ;;
+  esac
+  L2=$(apply_mount | tail -1)
+  L3=$(apply_props | tail -1)
+  L4=$(apply_apps | tail -1)
+  L5=$(apply_integrity | tail -1)
+  L6=off
+  if [ -n "$(ls -d /data/misc/hide_my_applist_* 2>/dev/null | head -1)" ]; then
+    L6=$(sh "$BIN/hmafeed" apply 2>&1 | tail -1)
+    [ -z "$L6" ] && L6=off
+  fi
+
+  hs_state_set APPLIED 1
+  hs_state_set APPLIED_TS "$(date +%s)"
+  hs_state_set L_DEPS "$L0"
+  hs_state_set L_SUSFS "$L1"
+  hs_state_set L_SELHARDEN "$L1B"
+  hs_state_set L_MOUNT "$L2"
+  hs_state_set L_PROP "$L3"
+  hs_state_set L_APP "$L4"
+  hs_state_set L_INTEGRITY "$L5"
+  hs_state_set L_HMA "$L6"
+  _ap_tidy=$(hs_tidy_tmp 2>/dev/null)
+  [ "$_ap_tidy" = "0" ] || hs_log info "apply: 临时件清理 $_ap_tidy 项（临时 root 下不留 /data/local/tmp 痕迹）"
+  hs_state_set REBOOT_POLICY "$(hs_reboot_policy)"
+  hs_state_set TEMP_ROOT "$(hs_temproot_mode)"
+  hs_log info "===== apply 完成（重启策略 $(hs_reboot_policy) / 临时root $(hs_temproot_mode)）====="
+  echo "OK deps=$L0 susfs=$L1 mount=$L2 props=$L3 apps=$L4 integrity=$L5 policy=$(hs_reboot_policy)"
+}
+
+cmd_revert() {
+  hs_log info "===== HideSU revert ====="
+  sh "$BIN/selharden" revert >> /dev/null 2>&1
+  revert_susfs
+  revert_props
+  hs_state_set APPLIED 0
+  hs_log info "已还原"
+  echo "OK reverted"
+}
+
+# ---------------------------------------------------------------- 阶段进度（T8）
+# 口径：docs/plans/16 §6。字段名与 depfetch `stage status` 和 `hidesu stage --json` 对齐：
+#   current/next/progress/pending_reboot/pending_stage/failed_at/kmi 三处同名同义；
+#   zygisk_gate（depfetch 命名）与 gate（hidesu stage 命名）同值并列，方便任一调用方直接读。
+# 本段只读：不写 /data/adb/hidesu/state/stage（写操作归 depfetch stage / hidesu stage）。
+# 命名带 status_ 前缀，避开 T2 在 `hidesu stage` 里用的 stage_show/stage_show_json。
+ST_TOTAL=6   # S0..S5
+
+st_bool() { if [ "$1" = 1 ] || [ "$1" = true ]; then printf 'true'; else printf 'false'; fi; }
+
+# status_stage_snapshot —— 一次性取值到 ST_* 全局，供 JSON 与人读共用
+status_stage_snapshot() {
+  ST_CUR=$(hs_stage_current); [ -n "$ST_CUR" ] || ST_CUR=INIT
+  ST_RANK=$(hs_stage_rank "$ST_CUR" 2>/dev/null); [ -n "$ST_RANK" ] || ST_RANK=0
+  [ "$ST_RANK" -ge 0 ] 2>/dev/null || ST_RANK=0
+  [ "$ST_RANK" -le "$ST_TOTAL" ] 2>/dev/null || ST_RANK=$ST_TOTAL
+  # progress 与 hidesu stage --json 的 progress 同口径（rank/7：S0..S5 六步 + DONE 终态）
+  ST_PCT=$((ST_RANK * 100 / 7))
+  ST_STEPS=$ST_RANK
+  ST_DONE=0
+  if [ "$ST_CUR" = DONE ]; then ST_DONE=1; ST_STEPS=$ST_TOTAL; ST_PCT=100; fi
+  ST_NEXT=$(hs_stage_next "$ST_CUR"); [ -n "$ST_NEXT" ] || ST_NEXT=DONE
+  ST_GATE=$(hs_stage_gate); [ -n "$ST_GATE" ] || ST_GATE=open
+  ST_KMI=$(hs_stage_get KMI "")
+  ST_FAILED_AT=$(hs_stage_get FAILED_AT "")
+  ST_FAILED_REASON=$(hs_stage_get FAILED_REASON "")
+  ST_LAST_STATUS=$(hs_stage_get STAGE_STATUS "")
+  ST_LAST_TS=$(hs_stage_get LAST_TS 0)
+  case "$ST_LAST_TS" in ''|*[!0-9]*) ST_LAST_TS=0 ;; esac
+
+  ST_PEND_FLAG=$(hs_stage_get PENDING_REBOOT 0); [ "$ST_PEND_FLAG" = 1 ] || ST_PEND_FLAG=0
+  ST_PEND_STAGE=$(hs_stage_get PENDING_STAGE "")
+  ST_SEEN=0; [ "$(hs_stage_reboot_seen)" = 1 ] && ST_SEEN=1
+
+  # 有效待重启（人读与 JSON 都用这个值）：
+  #   · DONE 之后一律不显示 —— 全流程走完就不存在「等重启」
+  #   · 置位那次重启确实已经发生（开机戳 boot_id|SERVICE_GEN 变了）也不再算「在等重启」，改记 reboot_seen
+  ST_PEND=0
+  if [ "$ST_DONE" = 0 ] && [ "$ST_PEND_FLAG" = 1 ] && [ "$ST_SEEN" = 0 ]; then ST_PEND=1; fi
+  if [ "$ST_PEND" = 1 ] && [ -z "$ST_PEND_STAGE" ]; then ST_PEND_STAGE=-; fi
+
+  # 续跑入口：等重启→那一阶段；重启已完成→同一阶段续跑；有失败→失败节点；否则→下一阶段
+  ST_RESUME=""
+  if [ "$ST_DONE" = 0 ]; then
+    if [ "$ST_PEND" = 1 ]; then ST_RESUME=$ST_PEND_STAGE
+    elif [ "$ST_PEND_FLAG" = 1 ] && [ -n "$ST_PEND_STAGE" ]; then ST_RESUME=$ST_PEND_STAGE
+    elif [ -n "$ST_FAILED_AT" ]; then ST_RESUME=$ST_FAILED_AT
+    else ST_RESUME=$ST_NEXT; fi
+  fi
+
+  # 重启预算（T2 落在 lib.sh；缺失时降级为 0，不阻断 status）
+  ST_RBC=0; ST_RBM=0
+  if command -v hs_stage_reboot_count >/dev/null 2>&1; then ST_RBC=$(hs_stage_reboot_count); fi
+  if command -v hs_stage_reboot_budget >/dev/null 2>&1; then ST_RBM=$(hs_stage_reboot_budget); fi
+  case "$ST_RBC" in ''|*[!0-9]*) ST_RBC=0 ;; esac
+  case "$ST_RBM" in ''|*[!0-9]*) ST_RBM=0 ;; esac
+}
+
+# status_stage_last_parse —— 解析 depfetch 落的 $HS_STATE/stage_last.json
+# 只取 "steps" 之前的前缀，避免把 steps[].status 误当顶层 status；失败返回 1
+# 结果放在 ST_LR_OK / ST_LR_STAGE / ST_LR_STATUS
+status_stage_last_parse() {
+  ST_LR_OK=""; ST_LR_STAGE=""; ST_LR_STATUS=""
+  _sl_f="$HS_STATE/stage_last.json"
+  [ -f "$_sl_f" ] || return 1
+  _sl=$(tr -d '\n' < "$_sl_f" 2>/dev/null)
+  [ -n "$_sl" ] || return 1
+  _sl_head=$(printf '%s' "$_sl" | sed 's/"steps".*//')
+  ST_LR_OK=$(printf '%s' "$_sl_head" | sed -n 's/.*"ok":\([a-z]*\).*/\1/p')
+  ST_LR_STAGE=$(printf '%s' "$_sl_head" | sed -n 's/.*"stage":"\([^"]*\)".*/\1/p')
+  ST_LR_STATUS=$(printf '%s' "$_sl_head" | sed -n 's/.*"status":"\([^"]*\)".*/\1/p')
+  [ -n "$ST_LR_OK" ] && [ -n "$ST_LR_STAGE" ] && [ -n "$ST_LR_STATUS" ] || return 1
+  return 0
+}
+
+status_stage_last_json() {
+  if status_stage_last_parse; then
+    printf '{"ok":%s,"stage":"%s","status":"%s"}' \
+      "$ST_LR_OK" "$(hs_json_safe "$ST_LR_STAGE")" "$(hs_json_safe "$ST_LR_STATUS")"
+  else
+    printf 'null'
+  fi
+}
+
+# status_stage_json —— 往 status --json 里塞 "stage":{...},（含尾逗号，接在 score 之后）
+status_stage_json() {
+  status_stage_snapshot
+  printf '"stage":{"current":"%s","next":"%s","done":%s,"progress":%s,' \
+    "$(hs_json_safe "$ST_CUR")" "$(hs_json_safe "$ST_NEXT")" "$(st_bool "$ST_DONE")" "$ST_PCT"
+  printf '"pending_reboot":%s,"pending_reboot_flag":%s,"pending_stage":"%s","reboot_seen":%s,' \
+    "$(st_bool "$ST_PEND")" "$(st_bool "$ST_PEND_FLAG")" "$(hs_json_safe "$ST_PEND_STAGE")" "$(st_bool "$ST_SEEN")"
+  printf '"failed_at":"%s","failed_reason":"%s","zygisk_gate":"%s","gate":"%s","kmi":"%s",' \
+    "$(hs_json_safe "$ST_FAILED_AT")" "$(hs_json_safe "$ST_FAILED_REASON")" \
+    "$(hs_json_safe "$ST_GATE")" "$(hs_json_safe "$ST_GATE")" "$(hs_json_safe "$ST_KMI")"
+  printf '"last_status":"%s","last_ts":%s,"reboot_count":%s,"max_reboots":%s,' \
+    "$(hs_json_safe "$ST_LAST_STATUS")" "$ST_LAST_TS" "$ST_RBC" "$ST_RBM"
+  printf '"resume":"%s","last_run":%s},' \
+    "$(hs_json_safe "$ST_RESUME")" "$(status_stage_last_json)"
+}
+
+# status_stage_show —— 人读的阶段行；DONE 之后不再出现 PENDING_REBOOT 字样
+status_stage_show() {
+  status_stage_snapshot
+  _sh_kmi=$ST_KMI; [ -n "$_sh_kmi" ] || _sh_kmi=-
+  _sh_fa=$ST_FAILED_AT; [ -n "$_sh_fa" ] || _sh_fa=-
+  if [ "$ST_DONE" = 1 ]; then
+    printf '阶段      : DONE  %s/%s 阶段全部完成  Zygisk门禁 %s  KMI %s\n' "$ST_TOTAL" "$ST_TOTAL" "$ST_GATE" "$_sh_kmi"
+    printf '阶段标记  : FAILED_AT=%s\n' "$_sh_fa"
+  else
+    printf '阶段      : %s  已完成 %s/%s 阶段  下一 %s  Zygisk门禁 %s  KMI %s\n' \
+      "$ST_CUR" "$ST_STEPS" "$ST_TOTAL" "$ST_NEXT" "$ST_GATE" "$_sh_kmi"
+    if [ "$ST_PEND" = 1 ]; then
+      printf '阶段标记  : PENDING_REBOOT=1 (待重启阶段 %s)  FAILED_AT=%s\n' "$ST_PEND_STAGE" "$_sh_fa"
+    else
+      printf '阶段标记  : PENDING_REBOOT=0  FAILED_AT=%s\n' "$_sh_fa"
+    fi
+  fi
+  if [ -n "$ST_FAILED_REASON" ]; then printf '失败原因  : %s\n' "$ST_FAILED_REASON"; fi
+  if [ "$ST_DONE" = 1 ]; then
+    printf '下一步    : 全流程已完成（hidesu stage 可看续跑与重启记录）\n'
+  elif [ "$ST_PEND" = 1 ]; then
+    printf '下一步    : 重启设备，开机后 hidesu stage resume（或 hidesu deps stage %s）\n' "$ST_PEND_STAGE"
+  elif [ "$ST_PEND_FLAG" = 1 ] && [ -n "$ST_PEND_STAGE" ]; then
+    printf '下一步    : 重启已完成，hidesu stage resume 续跑 %s\n' "$ST_PEND_STAGE"
+  elif [ -n "$ST_FAILED_AT" ]; then
+    printf '下一步    : 处理 FAILED_AT=%s 后重跑 hidesu deps stage %s\n' "$ST_FAILED_AT" "$ST_FAILED_AT"
+  else
+    printf '下一步    : hidesu deps stage %s\n' "$ST_NEXT"
+  fi
+  if status_stage_last_parse; then
+    printf '上次运行  : %s %s（ok=%s）\n' "$ST_LR_STAGE" "$ST_LR_STATUS" "$ST_LR_OK"
+  fi
+}
+
+cmd_status_json() {
+  ENVT=$(hs_env_type)
+  KSU_V=$(hs_ksu_ver)
+  SUSFS_V=$(hs_susfs_ver)
+  AND=$(hs_android)
+  KER=$(uname -r 2>/dev/null)
+  ARCH=$(uname -m 2>/dev/null)
+  SEL=$(hs_selinux)
+  AP=$(hs_state_get APPLIED); [ -z "$AP" ] && AP=0
+  TS=$(hs_state_get APPLIED_TS); [ -z "$TS" ] && TS=0
+  SC=$(cat "$HS_STATE/score" 2>/dev/null); [ -z "$SC" ] && SC=0
+  ZY=$(hs_zygisk_on)
+  if hs_susfs_present; then SUSB=1; else SUSB=0; fi
+  printf '{"ok":true,"version":"%s","env":{"type":"%s","ksu":"%s","susfs":%s,"susfs_ver":"%s","zygisk":%s,"android":"%s","kernel":"%s","arch":"%s","selinux":"%s"},"applied":%s,"applied_ts":%s,"score":%s,' \
+    "$HS_VERSION" "$ENVT" "$(hs_json_safe "$KSU_V")" "$SUSB" "$(hs_json_safe "$SUSFS_V")" "$([ "$ZY" = "1" ] && echo true || echo false)" \
+    "$(hs_json_safe "$AND")" "$(hs_json_safe "$KER")" "$(hs_json_safe "$ARCH")" "$(hs_json_safe "$SEL")" \
+    "$([ "$AP" = "1" ] && echo true || echo false)" "$TS" "$SC"
+
+  status_stage_json
+
+  printf '"layers":['
+  _first=1
+  for pair in "1:内核遮蔽:$(hs_state_get L_SUSFS)" "2:挂载隔离:$(hs_state_get L_MOUNT)" "3:属性清洗:$(hs_state_get L_PROP)" "4:应用可见:$(hs_state_get L_APP)" "5:完整性:$(hs_state_get L_INTEGRITY)"; do
+    _id=$(echo "$pair" | cut -d: -f1)
+    _nm=$(echo "$pair" | cut -d: -f2)
+    _st=$(echo "$pair" | cut -d: -f3)
+    [ -z "$_st" ] && _st="off"
+    [ $_first -eq 0 ] && printf ','
+    _first=0
+    printf '{"id":"L%s","name":"%s","state":"%s"}' "$_id" "$_nm" "$_st"
+  done
+  printf '],'
+
+  printf '"selharden":{"state":"%s","cover":"%s","selinux_hide":"%s"},' \
+    "$(hs_state_get L_SELHARDEN 2>/dev/null || echo off)" \
+    "$(hs_state_get SELHARDEN_COVER 2>/dev/null || echo -)" \
+    "$(hs_susfs_capability CONFIG_KSU_SUSFS_SELINUX_HIDE 2>/dev/null || echo unknown)"
+
+  printf '"deps":['
+  _first=1
+  while IFS='|' read -r id name kind modid pkg ver url sha note; do
+    case "$id" in ''|'#'*) continue;; esac
+    _ins=0; _v=""
+    if [ "$kind" = "module" ]; then
+      hs_mod_installed "$modid" && { _ins=1; _v=$(hs_mod_version "$modid"); }
+    else
+      hs_pkg_installed "$pkg" && { _ins=1; _v=$(hs_pkg_ver "$pkg"); }
+    fi
+    [ $_first -eq 0 ] && printf ','
+    _first=0
+    printf '{"id":"%s","name":"%s","kind":"%s","installed":%s,"version":"%s"}' \
+      "$id" "$(hs_json_safe "$name")" "$kind" "$([ $_ins -eq 1 ] && echo true || echo false)" "$(hs_json_safe "$_v")"
+  done < "$MODDIR/deps/catalog.tsv"
+  printf '],'
+
+  printf '"targets":['
+  _first=1
+  for p in $(hs_targets); do
+    [ $_first -eq 0 ] && printf ','
+    _first=0
+    printf '"%s"' "$p"
+  done
+  printf ']}\n'
+}
+
+cmd_status() {
+  if [ "$1" = "--json" ]; then cmd_status_json; return; fi
+  echo "HideSU $HS_VERSION"
+  echo "平台      : $(hs_env_type)"
+  echo "内核      : $(uname -r)"
+  echo "SUSFS     : $(hs_susfs_ver)"
+  echo "Zygisk    : $(hs_zygisk_on)"
+  echo "SELinux   : $(hs_selinux)"
+  echo "SELinux面 : $(hs_state_get L_SELHARDEN)  覆盖 $(hs_state_get SELHARDEN_COVER)  selinux_hide=$(hs_susfs_capability CONFIG_KSU_SUSFS_SELINUX_HIDE)"
+  status_stage_show
+# PIF 指纹来源（决策 E2：自定义优先，否则模块内置默认）
+_pif_out=$(sh "$BIN/piffeed" status 2>/dev/null)
+case "$_pif_out" in
+  *"PIF 模块   : 已安装"*)
+    _pif_line=$(printf '%s\n' "$_pif_out" | sed -n 's/^指纹来源   : //p' | head -1)
+    [ -n "${_pif_line}" ] || _pif_line="未注入（hidesu pif apply 可注入）"
+    echo "PIF指纹   : ${_pif_line}"
+    ;;
+esac
+_hma_now=$(ls -d /data/misc/hide_my_applist_* 2>/dev/null | head -1)
+if [ -n "$_hma_now" ]; then
+  _bl=$(grep -o '"appList":\[[^]]*\]' "$_hma_now/config.json" 2>/dev/null | head -1)
+  _bln=$(printf '%s' "$_bl" | tr ',' '\n' | grep -c '"')
+  _mgr=$(/data/adb/ksud debug package 2>/dev/null | tr -d '\r' | head -1)
+  case "$_mgr" in *[!A-Za-z0-9._]*|'') _mgr="" ;; esac
+  [ -n "$_mgr" ] || _mgr=$(pm list packages 2>/dev/null | sed 's/^package://' | grep -iE 'ksu|kernelsu|bakasu|resukisu' | head -1)
+  if [ -n "$_mgr" ] && printf '%s' "$_bl" | grep -qF "\"$_mgr\""; then
+    echo "HMA黑名单 : on  $_bln 条  管理器已隐藏"
+  else
+    echo "HMA黑名单 : 部分  $_bln 条  管理器未隐藏"
+  fi
+else
+  echo "HMA黑名单 : off  未检测到 HMA"
+fi
+  echo "已应用    : $(hs_state_get APPLIED)"
+  echo "评分      : $(cat "$HS_STATE/score" 2>/dev/null)"
+  echo "目标      : $(hs_targets)"
+}
+
+cmd_bootfix() {
+  if ! hs_susfs_present; then echo "SUSFS 不可用，bootconfig 无法伪造"; return 1; fi
+  _t="$HS_BASE/bootconfig.spoof"
+  if ! hs_bootconfig_gen "$_t"; then echo "bootconfig 生成失败"; return 1; fi
+  hs_susfs set_cmdline_or_bootconfig "$_t"
+  hs_susfs config cmdline_or_bootconfig add "$_t"
+  hs_log info "bootfix: bootconfig 已对齐属性（state=$(hs_bootconfig_state "$_t")）"
+  echo "OK bootfix"
+}
+
+cmd_target() {
+  _a="$1"; _p="$2"
+  case "$_a" in
+    add)
+      [ -z "$_p" ] && { echo "usage: hidesu target add PKG"; return 1; }
+      _t=$(hs_targets)
+      case " $_t " in *" $_p "*) echo "exists";; *) hs_cfg_set TARGETS "$_t $_p"; echo "added $_p";; esac
+      ;;
+    del)
+      _new=""
+      for x in $(hs_targets); do [ "$x" = "$_p" ] || _new="$_new $x"; done
+      hs_cfg_set TARGETS "$_new"
+      echo "removed $_p"
+      ;;
+    list) hs_targets | tr ' ' '\n' ;;
+    *) echo "usage: hidesu target <add|del|list> [PKG]" ;;
+  esac
+}
+
+# ---------------------------------------------------------------- 阶段进度 / 重启协调（T2）
+# 状态文件 /data/adb/hidesu/state/stage 由 lib.sh 的 hs_stage_* 维护：
+#   STAGE / PENDING_REBOOT / PENDING_STAGE / PENDING_BOOT / FAILED_AT / LAST_TS /
+#   REBOOT_COUNT / REBOOT_MODE / REBOOT_FALLBACK / LAST_RESUME_*
+# 决策 B1：阶段之间全自动重启，不弹确认；软重启失败降级为完整重启。
+STAGE_JSON="$HS_STATE/stage_last.json"
+
+stage_status_of() { # JSON 行或文件内容 -> 阶段结论
+  printf '%s' "$1" | sed -n 's/^{"ok":[a-z]*,"stage":"[^"]*","status":"\([^"]*\)".*/\1/p' | head -1
+}
+
+stage_field() { # FILE KEY —— 取最近一次阶段结果里的单值字段
+  sed -n "s/.*\"$2\":\"\([^\"]*\)\".*/\\1/p" "$1" 2>/dev/null | head -1
+}
+
+stage_name_of_rank() {
+  case "$1" in
+    1) echo S0 ;; 2) echo S1 ;; 3) echo S2 ;;
+    4) echo S3 ;; 5) echo S4 ;; 6) echo S5 ;;
+    *) printf '%s\n' "" ;;
+  esac
+}
+
+stage_show() {
+  hs_stage_init
+  _sh_cur=$(hs_stage_current)
+  _sh_nxt=$(hs_stage_next "$_sh_cur")
+  _sh_pr=$(hs_stage_get PENDING_REBOOT 0)
+  _sh_ps=$(hs_stage_get PENDING_STAGE "")
+  _sh_fa=$(hs_stage_get FAILED_AT "")
+  _sh_kmi=$(hs_stage_get KMI "")
+  _sh_at=$(hs_stage_get LAST_RESUME_AT "")
+  _sh_fr=$(hs_stage_get LAST_RESUME_FROM "")
+  _sh_rs=$(hs_stage_get LAST_RESUME_RESULT "")
+  _sh_to=$(hs_stage_get LAST_RESUME_TO "")
+  _sh_bc=$(hs_stage_reboot_count)
+  _sh_bm=$(hs_stage_reboot_budget)
+
+  printf '%s\n' "HideSU $HS_VERSION 安装阶段"
+  printf '%s\n' "当前阶段   : $_sh_cur   下一阶段: $_sh_nxt"
+  if [ "$_sh_pr" = "1" ]; then
+    if [ "$(hs_stage_reboot_seen)" = "1" ]; then
+      printf '%s\n' "待重启     : 已重启完成，等待续跑 (阶段 $_sh_ps)"
+    else
+      printf '%s\n' "待重启     : 是（阶段 $_sh_ps 等本次重启）"
+    fi
+  else
+    printf '%s\n' "待重启     : 否"
+  fi
+  [ -n "$_sh_fa" ] || _sh_fa="无"
+  [ -n "$_sh_kmi" ] || _sh_kmi="-"
+  printf '%s\n' "失败节点   : $_sh_fa"
+  printf '%s\n' "Zygisk门禁 : $(hs_stage_gate)"
+  printf '%s\n' "KMI        : $_sh_kmi"
+  printf '%s\n' "重启策略   : $(hs_reboot_policy)（soft-only = 只走 ksud soft-reboot，不降级完整重启）"
+  printf '%s\n' "临时 root  : $(hs_temproot_mode)（active=$(if hs_temproot_active; then echo yes; else echo no; fi)；整机重启即失效，故全程只用软重启）"
+  printf '%s\n' "自动重启   : 已用 $_sh_bc / $_sh_bm 次（B1 全自动；soft-only 下失败只重发软重启）"
+  if [ -n "$_sh_at" ]; then
+    printf '%s\n' "上次续跑   : $_sh_at   $_sh_fr -> $_sh_rs   (当前 $_sh_to)"
+  else
+    printf '%s\n' "上次续跑   : 无记录"
+  fi
+  if [ -f "$STAGE_JSON" ]; then
+    _sh_ls=$(stage_field "$STAGE_JSON" stage)
+    _sh_lr=$(stage_field "$STAGE_JSON" next)
+    _sh_lf=$(stage_field "$STAGE_JSON" failed)
+    _sh_lk=$(stage_field "$STAGE_JSON" skipped)
+    [ -n "$_sh_lf" ] || _sh_lf="-"
+    [ -n "$_sh_lk" ] || _sh_lk="-"
+    printf '%s\n' "最近阶段   : $_sh_ls 下一步 $_sh_lr 失败:$_sh_lf 跳过:$_sh_lk"
+  fi
+  return 0
+}
+
+stage_show_json() {
+  hs_stage_init
+  _sj_cur=$(hs_stage_current)
+  _sj_nxt=$(hs_stage_next "$_sj_cur")
+  _sj_rank=$(hs_stage_rank "$_sj_cur")
+  [ "$_sj_rank" -ge 0 ] || _sj_rank=0
+  _sj_pct=$((_sj_rank * 100 / 7))
+  _sj_ls=null
+  if [ -f "$STAGE_JSON" ]; then
+    _sj_body=$(head -1 "$STAGE_JSON" 2>/dev/null)
+    case "$_sj_body" in
+      '{'*) _sj_ls="$_sj_body" ;;
+    esac
+  fi
+  _sj_pol=$(hs_reboot_policy)
+  _sj_trm=$(hs_temproot_mode)
+  _sj_tra=0; hs_temproot_active && _sj_tra=1
+  printf '{"ok":true,"current":"%s","next":"%s","progress":%s,"pending_reboot":%s,"pending_stage":"%s","failed_at":"%s","gate":"%s","kmi":"%s","reboot_count":%s,"max_reboots":%s,"reboot_policy":"%s","temp_root":"%s","temp_root_active":%s,"last_resume":{"at":"%s","from":"%s","result":"%s","to":"%s"},"last_stage":%s}\n' \
+    "$_sj_cur" "$_sj_nxt" "$_sj_pct" \
+    "$([ "$(hs_stage_get PENDING_REBOOT 0)" = "1" ] && echo 1 || echo 0)" \
+    "$(hs_stage_get PENDING_STAGE "")" "$(hs_stage_get FAILED_AT "")" \
+    "$(hs_stage_gate)" "$(hs_stage_get KMI "")" \
+    "$(hs_stage_reboot_count)" "$(hs_stage_reboot_budget)" \
+    "$_sj_pol" "$_sj_trm" "$_sj_tra" \
+    "$(hs_stage_get LAST_RESUME_AT "")" "$(hs_stage_get LAST_RESUME_FROM "")" \
+    "$(hs_stage_get LAST_RESUME_RESULT "")" "$(hs_stage_get LAST_RESUME_TO "")" \
+    "$_sj_ls"
+}
+
+# 受 B1 约束的一次重启请求：预算内直接重启，超预算写失败节点
+stage_request_reboot() { # STAGE
+  _rq_st="$1"
+  # t4 方案 B：熔断已清掉 pending（同阶段重复重启无推进）时不再下发重启
+  if ! hs_stage_reboot_pending; then
+    hs_log warn "重启协调: 无待重启标记（可能已被同阶段熔断清掉），不下发重启 (FAILED_AT=$(hs_stage_get FAILED_AT -))"
+    return 1
+  fi
+  _rq_n=$(hs_stage_inc_reboot)
+  _rq_mx=$(hs_stage_reboot_budget)
+  printf '%s\n' "  需要重启（第 $_rq_n / $_rq_mx 次）：$(hs_reboot_plan soft)"
+  if [ "$_rq_n" -gt "$_rq_mx" ]; then
+    hs_stage_fail "$_rq_st" "自动重启预算耗尽（上限 ${_rq_mx}）"
+    hs_stage_clear_reboot
+    hs_log warn "重启协调: 预算耗尽，失败节点写为 $_rq_st"
+    return 1
+  fi
+  if hs_reboot soft; then
+    hs_log info "重启协调: 已下发重启，开机后由 service.sh 续跑 $_rq_st"
+    return 0
+  fi
+  hs_stage_fail "$_rq_st" "重启下发失败"
+  hs_stage_clear_reboot
+  return 1
+}
+
+stage_run_loop() {
+  _rl_from=""; _rl_to=""; _rl_dry=0; _rl_noreboot=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --from) _rl_from="$2"; shift 2 ;;
+      --to)   _rl_to="$2";   shift 2 ;;
+      --from=*) _rl_from=$(printf '%s' "$1" | sed 's/^--from=//'); shift ;;
+      --to=*)   _rl_to=$(printf '%s' "$1" | sed 's/^--to=//');   shift ;;
+      --dry-run) _rl_dry=1; shift ;;
+      --no-reboot) _rl_noreboot=1; shift ;;
+      *) shift ;;
+    esac
+  done
+  hs_stage_init
+  _rl_cur=$(hs_stage_current)
+  [ -n "$_rl_from" ] || _rl_from=$(hs_stage_next "$_rl_cur")
+  [ -n "$_rl_to" ] || _rl_to=S5
+  _rl_r=$(hs_stage_rank "$_rl_from")
+  [ "$_rl_r" -ge 1 ] || _rl_r=1
+  _rl_rt=$(hs_stage_rank "$_rl_to")
+  [ "$_rl_rt" -ge 1 ] || _rl_rt=6
+  printf '%s\n' "阶段流水线: $_rl_from -> $_rl_to (dry_run=$_rl_dry, B1 全自动重启)"
+  if [ "$_rl_dry" = "0" ]; then
+    hs_stage_set PIPELINE_ON 1
+    hs_stage_set PIPELINE_TO "$_rl_to"
+  fi
+  _rl_go=1
+  while [ "$_rl_r" -le "$_rl_rt" ] && [ "$_rl_go" = "1" ]; do
+    _rl_st=$(stage_name_of_rank "$_rl_r")
+    if [ -z "$_rl_st" ]; then break; fi
+    printf '%s\n' "---- 执行 $_rl_st ----"
+    if [ "$_rl_dry" = "1" ]; then
+      _rl_out=$(sh "$BIN/depfetch" stage "$_rl_st" --dry-run 2>&1)
+    else
+      _rl_out=$(sh "$BIN/depfetch" stage "$_rl_st" 2>&1)
+    fi
+    printf '%s\n' "$_rl_out" | grep -E '\[(info|warn)\]|^[{]' | tail -n 8
+    _rl_res=$(stage_status_of "$(printf '%s' "$_rl_out" | tail -1)")
+    [ -n "$_rl_res" ] || _rl_res=unknown
+    printf '%s\n' "   => $_rl_st $_rl_res"
+    case "$_rl_res" in
+      reboot_required)
+        if [ "$_rl_dry" = "1" ]; then
+          printf '%s\n' "  [dry-run] 正式执行时会下发：$(hs_reboot_plan soft)"
+          _rl_go=0
+        elif [ "$_rl_noreboot" = "1" ]; then
+          printf '%s\n' "  指定了 --no-reboot，停在 $_rl_st"
+          _rl_go=0
+        else
+          stage_request_reboot "$_rl_st"
+          _rl_go=0
+        fi ;;
+      failed)
+        printf '%s\n' "  阶段失败: F2 继续后续可执行阶段 (zygisk 门禁=$(hs_stage_gate))" ;;
+      *) : ;;
+    esac
+    _rl_r=$((_rl_r + 1))
+  done
+  _rl_now=$(hs_stage_current)
+  if [ "$(hs_stage_rank "$_rl_now")" -ge 6 ] && [ "$_rl_dry" = "0" ] && [ "$_rl_go" = "1" ]; then
+    # t4 方案 A：DONE 门禁——证明链补偿重启必须已消费，否则不得标 DONE
+    #（标 partial + missing[] 登记，下一次 stage run / resume 消费后才能 DONE）。
+    if [ "$(hs_stage_get PENDING_PROOF_REBOOT 0)" = "1" ]; then
+      printf '%s\n' "  ! 证明链补偿重启未消费（PENDING_PROOF_REBOOT=1）——不得标 DONE，标 partial 并登记缺失"
+      sh "$BIN/depfetch" missing add proof-reboot "证明链补偿重启未消费（PENDING_PROOF_REBOOT=1，重跑 S3 消费后再标 DONE）" >/dev/null 2>&1
+      hs_stage_set STAGE_STATUS partial
+      _rl_go=0
+    else
+      hs_stage_done DONE
+      _rl_now=DONE
+    fi
+  fi
+  if [ "$_rl_dry" = "0" ] && [ "$_rl_go" = "1" ]; then
+    hs_stage_set PIPELINE_ON 0
+  fi
+  printf '%s\n' "阶段流水线结束: 当前 $_rl_now / 下一阶段 $(hs_stage_next "$_rl_now") / 重启已用 $(hs_stage_reboot_count)/$(hs_stage_reboot_budget)"
+  return 0
+}
+
+# 续跑被重启中断的阶段；service.sh 开机自动调用（--auto --quiet）
+stage_resume() {
+  _rs_auto=0; _rs_q=0; _rs_cont=0; _rs_dry=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --auto) _rs_auto=1; shift ;;
+      --quiet) _rs_q=1; shift ;;
+      --continue) _rs_cont=1; shift ;;
+      --dry-run) _rs_dry=1; shift ;;
+      *) shift ;;
+    esac
+  done
+  hs_stage_init
+  _rs_ps=$(hs_stage_get PENDING_STAGE "")
+  # 口径与 T8 的 status 一致：整体已 DONE 时不因残留标记再跑阶段
+  if [ "$(hs_stage_current)" = "DONE" ] && [ "$(hs_stage_get PENDING_REBOOT 0)" = "1" ]; then
+    hs_stage_clear_reboot
+    hs_log info "stage resume: 流水线已 DONE，清理残留的待重启标记"
+    [ "$_rs_q" = "1" ] || stage_show
+    return 0
+  fi
+  if ! hs_stage_should_resume; then
+    if [ "$(hs_stage_get PENDING_REBOOT 0)" = "1" ] && [ -n "$_rs_ps" ]; then
+      hs_log warn "stage resume: 阶段 $_rs_ps 的待重启标记还在（重启未发生），本次不续跑"
+    else
+      hs_log info "stage resume: 无待续跑阶段 (STAGE=$(hs_stage_current))"
+    fi
+    [ "$_rs_q" = "1" ] || stage_show
+    return 0
+  fi
+  hs_log info "stage resume: 续跑 $_rs_ps (重启已完成, boot_id 已变)"
+  if [ "$_rs_dry" = "1" ]; then
+    _rs_out=$(sh "$BIN/depfetch" stage "$_rs_ps" --dry-run 2>&1)
+  else
+    _rs_out=$(sh "$BIN/depfetch" stage "$_rs_ps" 2>&1)
+  fi
+  [ "$_rs_q" = "1" ] || printf '%s\n' "$_rs_out"
+  _rs_res=$(stage_status_of "$(printf '%s' "$_rs_out" | tail -1)")
+  [ -n "$_rs_res" ] || _rs_res=unknown
+  _rs_after=$(hs_stage_current)
+  [ "$_rs_dry" = "1" ] || hs_stage_resume_mark "$_rs_ps" "$_rs_res" "$_rs_after"
+  printf '%s\n' "续跑结果: $_rs_ps $_rs_res -> 当前阶段 $_rs_after"
+  if [ "$_rs_res" = "reboot_required" ]; then
+    if [ "$_rs_auto" = "1" ]; then
+      stage_request_reboot "$_rs_ps"
+    fi
+    [ "$_rs_q" = "1" ] || stage_show
+    return 0
+  fi
+  [ "$_rs_dry" = "1" ] || hs_stage_clear_reboot
+
+  # 流水线没跑完就重启了：按 PIPELINE_TO 继续跑剩下的阶段（A1 一条命令跨重启）
+  _rs_on=$(hs_stage_get PIPELINE_ON 0)
+  _rs_to=$(hs_stage_get PIPELINE_TO "")
+  if [ "$_rs_cont" = "1" ] && [ "$_rs_on" = "1" ] && [ -n "$_rs_to" ]; then
+    _rs_next=$(hs_stage_next "$(hs_stage_current)")
+    printf '%s\n' "流水线继续: $_rs_next -> $_rs_to"
+    if [ "$_rs_dry" = "1" ]; then
+      stage_run_loop --from "$_rs_next" --to "$_rs_to" --dry-run --no-reboot
+    else
+      stage_run_loop --from "$_rs_next" --to "$_rs_to"
+    fi
+    return 0
+  fi
+  [ "$_rs_q" = "1" ] || stage_show
+  return 0
+}
+
+stage_abort() {
+  hs_stage_init
+  hs_stage_clear_reboot
+  hs_stage_clear_fail
+  hs_stage_set STAGE_STATUS aborted
+  hs_log info "stage abort: 已清除待重启/失败标记 (STAGE=$(hs_stage_current) 不变)"
+  stage_show
+}
+
+cmd_stage() {
+  _cs="$1"
+  case "$_cs" in
+    ''|status) stage_show ;;
+    --json|json) stage_show_json ;;
+    run) shift; stage_run_loop "$@" ;;
+    resume) shift; stage_resume "$@" ;;
+    abort) stage_abort ;;
+    *)
+      printf '%s\n' "usage: hidesu stage [status|--json|run [--from Sx] [--to Sy] [--dry-run]|resume [--auto]|abort]"
+      return 2 ;;
+  esac
+}
+
+# ---------------------------------------------------------------- 软重启封装（T3）
+# hidesu softreboot [--mode soft|full|force] [--wait N] [--dry-run]
+#   REBOOT_POLICY=soft-only（默认，v3.0.2）：只发 ksud soft-reboot，下发失败/未生效都只重发，
+#     绝不降级 svc power reboot / reboot -f —— 临时 root 会话一旦整机重启就没了。
+#   REBOOT_POLICY=ladder：旧降级链 soft → full → force。
+#   生效判定看 boot_completed / zygote pid / boot_id 任一变化；每档都写日志，便于验证。
+cmd_softreboot() {
+  _sb_mode=""; _sb_wait=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --mode) _sb_mode="$2"; shift 2 ;;
+      --wait) _sb_wait="$2"; shift 2 ;;
+      --mode=*) _sb_mode=$(printf '%s' "$1" | sed 's/^--mode=//'); shift ;;
+      --wait=*) _sb_wait=$(printf '%s' "$1" | sed 's/^--wait=//'); shift ;;
+      --dry-run) HS_REBOOT_DRYRUN=1; shift ;;
+      *) shift ;;
+    esac
+  done
+  [ -n "$_sb_mode" ] || _sb_mode=soft
+  [ -n "$_sb_wait" ] || _sb_wait=$(hs_reboot_wait)
+  HS_REBOOT_WAIT="$_sb_wait"
+  hs_log info "softreboot: 起点 $_sb_mode / 降级链 $(hs_reboot_ladder "$_sb_mode") / 单档等待 $_sb_wait 秒"
+  if [ "$HS_REBOOT_DRYRUN" = "1" ]; then
+    hs_reboot "$_sb_mode"
+    printf '%s\n' "softreboot: DRYRUN，未实际下发"
+    return 0
+  fi
+  hs_log info "softreboot: 起点 ${_sb_mode}，降级链 $(hs_reboot_ladder "$_sb_mode")，单档等待 $_sb_wait 秒"
+  if hs_reboot "$_sb_mode"; then
+    hs_log info "softreboot: 完成 steps=$(hs_stage_get REBOOT_STEPS -) mode=$(hs_stage_get REBOOT_MODE -)"
+    printf '%s\n' "OK softreboot mode=$(hs_stage_get REBOOT_MODE -) steps=$(hs_stage_get REBOOT_STEPS -)"
+    return 0
+  fi
+  hs_log warn "softreboot: 软重启未生效 steps=$(hs_stage_get REBOOT_STEPS -) policy=$(hs_reboot_policy)"
+  printf '%s\n' "FAIL softreboot steps=$(hs_stage_get REBOOT_STEPS -) policy=$(hs_reboot_policy)"
+  return 1
+}
+
+# ---------------------------------------------------------------- 运行模式（v3.0.2）
+# hidesu mode                查看：重启策略 + 临时 root + 本机会走哪条命令
+# hidesu mode temp           临时 root：只走软重启，收敛后不残留待重启标记
+# hidesu mode persist        持久 root：允许 soft>full>force 降级
+# hidesu mode auto           默认：auto + soft-only 安全策略
+cmd_mode() {
+  case "${1:-status}" in
+    status|"")
+      printf '%s\n' "重启策略   : $(hs_reboot_policy)"
+      printf '%s\n' "临时 root  : $(hs_temproot_mode)"
+      if hs_temproot_active; then
+        printf '%s\n' "生效判定   : 按临时 root 处理（整机重启即失效 → 全程只用软重启）"
+      else
+        printf '%s\n' "生效判定   : 按持久 root 处理（是否降级仍由重启策略决定）"
+      fi
+      printf '%s\n' "下发命令   : $(hs_reboot_plan soft)"
+      printf '%s\n' "软重启重试 : $(hs_reboot_soft_retry) 次（soft-only 下不降级，只重发）"
+      printf '%s\n' "状态字段   : REBOOT_POLICY=$(hs_stage_get REBOOT_POLICY "-") TEMP_ROOT=$(hs_stage_get TEMP_ROOT "-")"
+      return 0 ;;
+    temp|temproot|tmp|on|临时)
+      hs_cfg_set TEMP_ROOT on
+      hs_cfg_set REBOOT_POLICY soft-only
+      hs_stage_set TEMP_ROOT on
+      hs_stage_set REBOOT_POLICY soft-only
+      printf '%s\n' "已切换：临时 root 模式（TEMP_ROOT=on / REBOOT_POLICY=soft-only）"
+      printf '%s\n' "约束：只发 ksud soft-reboot；失败只重发不降级；全程不触发整机重启"
+      return 0 ;;
+    persist|off|持久)
+      hs_cfg_set TEMP_ROOT off
+      hs_cfg_set REBOOT_POLICY ladder
+      hs_stage_set TEMP_ROOT off
+      hs_stage_set REBOOT_POLICY ladder
+      printf '%s\n' "已切换：持久 root 模式（TEMP_ROOT=off / REBOOT_POLICY=ladder）"
+      printf '%s\n' "注意：允许 soft>full>force 降级，整机重启会中断当前会话"
+      return 0 ;;
+    auto)
+      hs_cfg_set TEMP_ROOT auto
+      hs_cfg_set REBOOT_POLICY soft-only
+      hs_stage_set TEMP_ROOT auto
+      hs_stage_set REBOOT_POLICY soft-only
+      printf '%s\n' "已切换：auto（默认 soft-only 安全策略，临时/持久 root 都适用）"
+      return 0 ;;
+    *)
+      printf '%s\n' "用法: hidesu mode [status|temp|persist|auto]"
+      return 1 ;;
+  esac
+}
+
+
+# ============================================================
+# 整包配置 profile 导入导出（决策 G / doc19 §5.2 / 契约④）
+#   export: config.conf 全量键值 + targets + pif_custom + ts_targets 常驻
+#           + hma 黑名单/scope 当前值 —— 单行 JSON；不含 keybox（密钥资产不进 profile）
+#   import: 校验 version=1 + JSON 合法 -> 按序回放（config 补缺键 -> hma seed/黑名单/scope
+#           -> ts targets -> pif_custom 写 pif.json 走 piffeed 链）；触碰文件全程 .hidesu-pre
+#           快照；坏输入零残留退非 0。feeder 步失败按 F2 软告警（开机常规链会重放），
+#           config.conf 写回失败则逐字节回滚退非 0。
+# ============================================================
+HS_PF_PRE=".hidesu-pre"
+HMA_GLOB="${HMA_GLOB:-/data/misc/hide_my_applist_*}"
+
+hs_profile_json_check() { # FILE —— jq 优先，缺 jq 用内置 awk 全语法校验器（与 hmafeed 同款）
+  _f="$1"
+  [ -f "$_f" ] || { echo "文件不存在: $_f"; return 1; }
+  if command -v jq >/dev/null 2>&1; then
+    jq empty "$_f" 2>/dev/null && return 0
+    jq empty "$_f" 2>&1 | head -2
+    return 1
+  fi
+  awk -v chars="$(hs_profile_awk_chars)" "$HS_PROFILE_AWK" "$_f" 2>&1 >/dev/null
+}
+hs_profile_json_ok() { hs_profile_json_check "$1" >/dev/null 2>&1; }
+hs_profile_awk_chars() {
+  if [ -z "${_HS_PF_AWK_CHARS:-}" ]; then
+    if awk 'BEGIN { if (split("ab", _t, "") == 2) exit 0; exit 1 }' >/dev/null 2>&1; then
+      _HS_PF_AWK_CHARS=1
+    else
+      _HS_PF_AWK_CHARS=0
+    fi
+  fi
+  printf '%s' "$_HS_PF_AWK_CHARS"
+}
+HS_PROFILE_AWK='
+function jbad(m) { printf("json: %s (pos %d)\n", m, P) > "/dev/stderr"; exit 1 }
+function chr(k,  off) {
+  if (chars == 1) return CA[k]
+  off = int((k - 1) / CHSZ)
+  if (off != CB) { CB = off; CC = substr(S, off * CHSZ + 1, CHSZ) }
+  return substr(CC, k - off * CHSZ, 1)
+}
+function jws(  c) {
+  while (P <= L) {
+    c = chr(P)
+    if (c == " " || c == "\t" || c == "\n" || c == "\r") P++
+    else return
+  }
+}
+function jstr(  c) {
+  P++
+  while (P <= L) {
+    c = chr(P)
+    if (c == "\\") { P += 2; continue }
+    if (c == "\"") { P++; return }
+    P++
+  }
+  jbad("字符串未闭合")
+}
+function jnum(  c) {
+  if (chr(P) == "-") P++
+  c = chr(P)
+  if (c == "0") P++
+  else if (c ~ /[1-9]/) { while (chr(P) ~ /[0-9]/) P++ }
+  else jbad("数字格式错误")
+  if (chr(P) == ".") {
+    P++
+    if (chr(P) !~ /[0-9]/) jbad("小数格式错误")
+    while (chr(P) ~ /[0-9]/) P++
+  }
+  c = chr(P)
+  if (c == "e" || c == "E") {
+    P++
+    c = chr(P)
+    if (c == "+" || c == "-") P++
+    if (chr(P) !~ /[0-9]/) jbad("指数格式错误")
+    while (chr(P) ~ /[0-9]/) P++
+  }
+}
+function jarr(  c) {
+  P++
+  jws()
+  if (chr(P) == "]") { P++; return }
+  while (1) {
+    jval()
+    jws()
+    c = chr(P)
+    if (c == ",") { P++; continue }
+    if (c == "]") { P++; return }
+    jbad("数组缺少 , 或 ]")
+  }
+}
+function jobj(  c) {
+  P++
+  jws()
+  if (chr(P) == "}") { P++; return }
+  while (1) {
+    jws()
+    if (chr(P) != "\"") jbad("对象缺少键")
+    jstr()
+    jws()
+    if (chr(P) != ":") jbad("缺少冒号")
+    P++
+    jval()
+    jws()
+    c = chr(P)
+    if (c == ",") { P++; continue }
+    if (c == "}") { P++; return }
+    jbad("对象缺少 , 或 }")
+  }
+}
+function jval(  c) {
+  jws()
+  if (P > L) jbad("意外结束")
+  c = chr(P)
+  if (c == "{") return jobj()
+  if (c == "[") return jarr()
+  if (c == "\"") return jstr()
+  if (c == "-" || c ~ /[0-9]/) return jnum()
+  if (substr(S, P, 4) == "true") { P += 4; return }
+  if (substr(S, P, 5) == "false") { P += 5; return }
+  if (substr(S, P, 4) == "null") { P += 4; return }
+  jbad("非法值起始字符")
+}
+{ S = S $0 "\n" }
+END {
+  L = length(S); P = 1
+  if (L == 0) jbad("空文件")
+  if (chars == 1) { NCH = split(S, CA, ""); if (NCH != L) chars = 0 }
+  if (chars == 0) { CHSZ = 256; CB = -1; CC = "" }
+  if (substr(S, 1, 1) == "\357\273\277") P = 2
+  else if (substr(S, 1, 3) == "\357\273\277") P = 4
+  jval()
+  jws()
+  if (P <= L) jbad("末尾多余内容")
+  exit 0
+}
+'
+
+hs_pf_region() { # FILE KEY —— "KEY" 后的平衡对象原文（config/pif_custom/hma_scope）
+  awk -v key="$2" '
+    { S = S $0 "\n" }
+    END {
+      i = index(S, "\"" key "\"")
+      if (i == 0) exit 1
+      L = length(S); P = i + length(key) + 2
+      # F-2（verifier 退回）：跳过冒号与空白后必须落在 "{"——null/数组/标量一律 exit 1
+      # 返回空，防止 "pif_custom":null 误抓后文 hma_scope 的 {} 导致 import 覆盖既有 pif.json
+      match(substr(S, P), /^[[:space:]:]*/)
+      P = P + RLENGTH
+      if (P > L || substr(S, P, 1) != "{") exit 1
+      D = 0; Q = 0; O = ""
+      while (P <= L) {
+        C = substr(S, P, 1)
+        if (Q) { if (C == "\"") Q = 0 }
+        else if (C == "\"") Q = 1
+        else if (C == "{") D++
+        else if (C == "}") D--
+        O = O C
+        P++
+        if (!Q && D == 0 && C == "}") break
+      }
+      if (D != 0) exit 1
+      printf "%s", O
+    }' "$1"
+}
+
+hs_pf_array() { # FILE KEY —— 数组条目逐行输出（去引号；条目为字符串）
+  awk -v key="$2" '
+    { S = S $0 "\n" }
+    END {
+      i = index(S, "\"" key "\"")
+      if (i == 0) exit 1
+      L = length(S); P = i + length(key) + 2
+      while (P <= L && substr(S, P, 1) != "[") P++
+      if (P > L) exit 1
+      P++; Q = 0; cur = ""
+      while (P <= L) {
+        C = substr(S, P, 1)
+        if (Q) {
+          if (C == "\"") { Q = 0; print cur; cur = "" }
+          else cur = cur C
+        } else if (C == "\"") { Q = 1; cur = "" }
+        else if (C == "]") break
+        P++
+      }
+    }' "$1"
+}
+
+hs_pf_scalar() { # FILE KEY —— 顶层标量原文（version 等）
+  awk -v key="$2" '
+    { S = S $0 "\n" }
+    END {
+      i = index(S, "\"" key "\"")
+      if (i == 0) exit 1
+      R = substr(S, i)
+      if (substr(R, length(key) + 3, 1) != ":") exit 1
+      R = substr(R, length(key) + 3)
+      sub("^[[:space:]]*:[[:space:]]*", "", R)
+      if (match(R, /^[^,}]*/)) print substr(R, RSTART, RLENGTH)
+    }' "$1"
+}
+
+hs_pf_split_items() { # stdin: 对象体 -> 每行一个顶层 "K":"V" 条目（quote-aware 逗号切分）
+  awk '
+    { S = S $0 "\n" }
+    END {
+      L = length(S); P = 1; Q = 0; cur = ""
+      while (P <= L) {
+        C = substr(S, P, 1)
+        if (Q) { if (C == "\"") Q = 0; cur = cur C }
+        else if (C == "\"") { Q = 1; cur = cur C }
+        else if (C == ",") { print cur; cur = "" }
+        else cur = cur C
+        P++
+      }
+      if (cur != "") print cur
+    }'
+}
+
+hs_cfg_pairs_json() { # config.conf -> "K":"V", ...（值去行内注释/首尾空白）
+  _items=""; _sp=""
+  [ -f "$HS_CFG" ] || { printf ""; return 0; }
+  while IFS= read -r _ln; do
+    case "$_ln" in ''|\#*) continue ;; esac
+    case "$_ln" in *=*) ;; *) continue ;; esac
+    _k=$(printf "%s" "${_ln%%=*}" | sed "s/[[:space:]]*$//")
+    _v=$(printf "%s" "${_ln#*=}" | sed "s/^[[:space:]]*//; s/[[:space:]]*$//")
+    _v=${_v%%\#*}
+    _v=$(printf "%s" "$_v" | sed "s/[[:space:]]*$//")
+    case "$_k" in ""|*[!A-Za-z_0-9]*) continue ;; esac
+    [ -n "$_v" ] || continue
+    _items="$_items$_sp\"$(hs_json_safe "$_k")\":\"$(hs_json_safe "$_v")\""
+    _sp=","
+  done < "$HS_CFG"
+  printf "%s" "$_items"
+}
+
+hs_targets_json() {
+  _items=""; _sp=""
+  for _t in $(hs_targets 2>/dev/null); do
+    case "$_t" in ''|*[!A-Za-z0-9._]*) continue ;; esac
+    _items="$_items$_sp\"$_t\""; _sp=","
+  done
+  printf "[%s]" "$_items"
+}
+
+hs_ts_targets_json() { # ts_targets.conf 有效行去注释
+  _tmpl=""
+  for _t in "$MODDIR/config/ts_targets.conf" /data/adb/modules/hidesu_oneshot/config/ts_targets.conf; do
+    [ -f "$_t" ] && { _tmpl="$_t"; break; }
+  done
+  _items=""; _sp=""
+  if [ -n "$_tmpl" ]; then
+    while IFS= read -r _ln; do
+      _ln=$(printf "%s" "$_ln" | tr -d "\r" | sed "s/^[[:space:]]*//; s/[[:space:]]*$//")
+      case "$_ln" in ''|\#*) continue ;; esac
+      case "$_ln" in *[!A-Za-z0-9._!]*) continue ;; esac
+      _items="$_items$_sp\"$_ln\""; _sp=","
+    done < "$_tmpl"
+  fi
+  printf "[%s]" "$_items"
+}
+
+hs_pif_custom_json() { # pif.json 原样嵌入（JSON）或 KEY=VALUE 转对象；无则 null
+  _pf="$HS_BASE/config/pif.json"
+  [ -f "$_pf" ] || { printf 'null'; return 0; }
+  if hs_profile_json_ok "$_pf"; then
+    tr -d "\n\r" < "$_pf"
+  else
+    _items=""; _sp=""
+    while IFS= read -r _ln; do
+      case "$_ln" in ''|\#*) continue ;; esac
+      case "$_ln" in *=*) ;; *) continue ;; esac
+      _k=$(printf "%s" "${_ln%%=*}" | sed "s/[[:space:]]*$//")
+      _v=$(printf "%s" "${_ln#*=}" | sed "s/^[[:space:]]*//; s/[[:space:]]*$//")
+      _items="$_items$_sp\"$(hs_json_safe "$_k")\":\"$(hs_json_safe "$_v")\""
+      _sp=","
+    done < "$_pf"
+    if [ -n "$_items" ]; then printf "{%s}" "$_items"; else printf "null"; fi
+  fi
+}
+
+hs_hma_cfg() { # HMA 配置文件（与 hmafeed 同 glob 口径）
+  for d in $HMA_GLOB; do
+    [ -d "$d" ] || continue
+    [ -f "$d/config.json" ] || continue
+    printf "%s/config.json" "$d"; return 0
+  done
+  return 1
+}
+
+hs_hma_blacklist_json() { # config.json templates.黑名单.appList 当前值
+  _c=$(hs_hma_cfg) || { printf "[]"; return 0; }
+  _body=$(awk '
+    { S = S $0 "\n" }
+    END {
+      i = index(S, "\"黑名单\"")
+      if (i > 0) {
+        R = substr(S, i)
+        if (match(R, /"appList"[[:space:]]*:[[:space:]]*\[[^]]*\]/)) { print substr(R, RSTART, RLENGTH); exit }
+      }
+      if (match(S, /"appList"[[:space:]]*:[[:space:]]*\[[^]]*\]/)) { print substr(S, RSTART, RLENGTH); exit }
+      print "[]"
+    }' "$_c" 2>/dev/null | sed 's/^"appList"[[:space:]]*:[[:space:]]*\[//; s/\]$//')
+  printf "[%s]" "$_body"
+}
+
+hs_hma_scope_json() { # config.json scope 当前值
+  _c=$(hs_hma_cfg) || { printf "{}"; return 0; }
+  awk '
+    { S = S $0 "\n" }
+    END {
+      i = index(S, "\"scope\":")
+      if (i == 0) { print "{}"; exit }
+      L = length(S); P = i + 8
+      while (P <= L && substr(S, P, 1) != "{") P++
+      if (P > L) { print "{}"; exit }
+      D = 0; Q = 0; O = ""
+      while (P <= L) {
+        C = substr(S, P, 1)
+        if (Q) { if (C == "\"") Q = 0 }
+        else if (C == "\"") Q = 1
+        else if (C == "{") D++
+        else if (C == "}") D--
+        O = O C
+        P++
+        if (!Q && D == 0 && C == "}") break
+      }
+      if (D != 0) { print "{}"; exit }
+      printf "%s", O
+    }' "$_c" 2>/dev/null | tr -d '\n\r'
+}
+
+cmd_config_export() { # FILE —— 单行 JSON profile，不含 keybox
+  _out="${1:-}"
+  [ -n "$_out" ] || { echo "用法: hidesu config export FILE"; return 1; }
+  _gen="hidesu ${HS_VERSION}"
+  printf '{"version":1,"exported_at":%s,"generator":"%s","config":{%s},"targets":%s,"pif_custom":%s,"ts_targets":%s,"hma_blacklist":%s,"hma_scope":%s}' \
+    "$(date +%s)" "$(hs_json_safe "$_gen")" "$(hs_cfg_pairs_json)" "$(hs_targets_json)" "$(hs_pif_custom_json)" "$(hs_ts_targets_json)" "$(hs_hma_blacklist_json)" "$(hs_hma_scope_json)" \
+    > "$_out.tmp" 2>/dev/null && mv -f "$_out.tmp" "$_out" || { echo "失败：profile 写入失败"; return 1; }
+  if ! hs_profile_json_ok "$_out"; then
+    rm -f "$_out" 2>/dev/null
+    echo "失败：产物 JSON 校验未通过，已删除"
+    return 1
+  fi
+  echo "完成：profile 已导出 -> ${_out}（$(wc -c < "$_out" 2>/dev/null | tr -d " ") 字节，不含 keybox）"
+  return 0
+}
+
+hs_import_rollback() { # 快照逐字节还原（参数=文件列表）
+  for _f in "$@"; do
+    [ -n "$_f" ] || continue
+    [ -f "${_f}${HS_PF_PRE}" ] && cp -f "${_f}${HS_PF_PRE}" "$_f" 2>/dev/null
+    rm -f "${_f}${HS_PF_PRE}" 2>/dev/null
+  done
+}
+
+hs_import_config_keys() { # PROFILE —— config.conf 仅补缺键（用户手改值不覆盖）
+  _pf="$1"
+  _reg=$(hs_pf_region "$_pf" config) || { echo "失败：profile 缺 config 对象"; return 1; }
+  _tmp="$HS_CFG.hs-cfg.$$"
+  if [ -f "$HS_CFG" ]; then
+    cp -f "$HS_CFG" "${HS_CFG}${HS_PF_PRE}" 2>/dev/null
+    cp -f "$HS_CFG" "$_tmp" 2>/dev/null || { echo "失败：config.conf 快照失败"; return 1; }
+  else
+    : > "$_tmp" 2>/dev/null || { echo "失败：config.conf 不可创建"; return 1; }
+  fi
+  _added=0
+  while IFS= read -r _it; do
+    [ -n "$_it" ] || continue
+    _k=$(printf "%s" "$_it" | sed "s/^\"//; s/\":.*$//")
+    _v=$(printf "%s" "$_it" | sed "s/^\"[^\"]*\":[[:space:]]*\"//; s/\"[[:space:]]*$//")
+    case "$_k" in ''|*[!A-Za-z_0-9]*) echo "  ! 跳过非法键: $_k"; continue ;; esac
+    if grep -qE "^${_k}=" "$HS_CFG" 2>/dev/null; then continue; fi
+    printf "%s=%s\n" "$_k" "$_v" >> "$_tmp"
+    _added=$((_added+1))
+  done <<HS_PF_ITEMS
+$(printf "%s" "$_reg" | sed "s/^[[:space:]]*{//; s/}[[:space:]]*$//" | hs_pf_split_items)
+HS_PF_ITEMS
+  if [ "$_added" -gt 0 ]; then
+    mv -f "$_tmp" "$HS_CFG" 2>/dev/null || { rm -f "$_tmp"; echo "失败：config.conf 写回失败"; return 1; }
+    echo "  config.conf 补缺键 $_added"
+  else
+    rm -f "$_tmp"
+    echo "  config.conf 已齐全（无补键）"
+  fi
+  return 0
+}
+
+cmd_config_import() { # FILE —— 校验 + 按序回放
+  _pf="${1:-}"
+  [ -n "$_pf" ] || { echo "用法: hidesu config import FILE"; return 1; }
+  [ -f "$_pf" ] || { echo "失败：profile 不存在: ${_pf}"; return 1; }
+  if ! hs_profile_json_ok "$_pf"; then
+    echo "失败：profile JSON 校验不通过（$(hs_profile_json_check "$_pf" 2>/dev/null | head -1)），零写入"
+    return 1
+  fi
+  _ver=$(hs_pf_scalar "$_pf" version)
+  [ "$_ver" = "1" ] || { echo "失败：profile version 必须=1（当前: ${_ver:-缺失}），零写入"; return 1; }
+  _snap_list="$HS_CFG"
+  _hma_c=$(hs_hma_cfg 2>/dev/null)
+  [ -n "$_hma_c" ] && [ -f "$_hma_c" ] && _snap_list="$_snap_list $_hma_c"
+  [ -f "/data/adb/tricky_store/target.txt" ] && _snap_list="$_snap_list /data/adb/tricky_store/target.txt"
+  [ -f "$HS_BASE/config/pif.json" ] && _snap_list="$_snap_list $HS_BASE/config/pif.json"
+  for _f in $_snap_list; do
+    [ -f "$_f" ] && cp -f "$_f" "${_f}${HS_PF_PRE}" 2>/dev/null
+  done
+  # ---- ① config.conf 补缺键 ----
+  if ! hs_import_config_keys "$_pf"; then
+    hs_import_rollback $HS_CFG
+    echo "失败：config.conf 回放失败，已逐字节回滚"
+    return 1
+  fi
+  # ---- ② hma seed/黑名单/scope（feeder 自带校验/回滚；失败按 F2 软告警）----
+  _hma_out=$(sh "$BIN/hmafeed" apply 2>&1 | tail -1)
+  case "$_hma_out" in 完成*|已是最新*) : ;; *) echo "  ! hmafeed apply: ${_hma_out:-无输出}（HMA 未装时属预期，开机常规链会重放）" ;; esac
+  _sc_out=$(sh "$BIN/hmafeed" scope 2>&1 | tail -1)
+  case "$_sc_out" in 完成*|已是最新*|skip*) : ;; *) echo "  ! hmafeed scope: ${_sc_out:-无输出}（HMA 未装时属预期）" ;; esac
+  # ---- ③ tsfeed targets ----
+  _ts_out=$(sh "$BIN/tsfeed" targets 2>&1 | tail -1)
+  case "$_ts_out" in 完成*|已是最新*) : ;; *) echo "  ! tsfeed targets: ${_ts_out:-无输出}（TrickyStore 未装时属预期）" ;; esac
+  # ---- ④ pif_custom 非 null -> 写 pif.json 走 piffeed 链 ----
+  _pif_st="profile 未含 pif_custom"
+  _pifobj=$(hs_pf_region "$_pf" pif_custom 2>/dev/null)
+  if [ -n "$_pifobj" ]; then
+    _pj="$HS_BASE/config/pif.json"
+    mkdir -p "$HS_BASE/config" 2>/dev/null
+    printf "%s" "$_pifobj" | tr -d "\n\r" > "${_pj}.tmp" 2>/dev/null && mv -f "${_pj}.tmp" "$_pj" || { echo "失败：pif.json 写入失败"; hs_import_rollback $HS_CFG "$_pj"; return 1; }
+    _pif_st="已写入 ${_pj}"
+    _pif_out=$(sh "$BIN/piffeed" apply 2>&1 | tail -1)
+    case "$_pif_out" in 落盘*|完成*) _pif_st="已写入并注入 ${_pj}" ;; *) echo "  ! piffeed apply: ${_pif_out:-无输出}（PIF 模块未装时属预期，开机常规链会重放）" ;; esac
+  fi
+  for _f in $_snap_list; do rm -f "${_f}${HS_PF_PRE}" 2>/dev/null; done
+  echo "完成：profile 已导入（hma: ${_hma_out:-skip}；ts: ${_ts_out:-skip}；pif: ${_pif_st}）"
+  return 0
+}
+
+cmd_config() {
+  case "${1:-}" in
+    export) shift; cmd_config_export "$@" ;;
+    import) shift; cmd_config_import "$@" ;;
+    *)
+      echo "用法: hidesu config export FILE   导出整份配置 profile（单行 JSON，不含 keybox）"
+      echo "      hidesu config import FILE   导入 profile（version=1 校验+按序回放，坏输入零残留）"
+      return 1 ;;
+  esac
+}
+
+case "$1" in
+  apply)  shift; cmd_apply "$@" ;;
+  revert) shift; cmd_revert "$@" ;;
+  status) shift; cmd_status "$@" ;;
+  check)  shift
+          if [ "$1" = "--json" ]; then sh "$BIN/selfcheck.sh" --json; else sh "$BIN/selfcheck.sh"; fi ;;
+  deps)   shift; sh "$BIN/depfetch" "$@" ;;
+  stage)  shift; cmd_stage "$@" ;;
+  softreboot) shift; cmd_softreboot "$@" ;;
+  mode)   shift; cmd_mode "$@" ;;
+  bootfix) shift; cmd_bootfix "$@" ;;
+  selharden) shift; sh "$BIN/selharden" "$@" ;;
+  hma)    shift; sh "$BIN/hmafeed" "$@" ;;
+  ts)     shift; sh "$BIN/tsfeed" "$@" ;;
+  keybox) shift; sh "$BIN/tsfeed" keybox "$@" ;;
+  pif)    shift; sh "$BIN/piffeed" "$@" ;;
+  config) shift; cmd_config "$@" ;;
+  fgprio) shift; sh "$BIN/fgprio" "$@" ;;
+  target) shift; cmd_target "$@" ;;
+  log)    tail -n 60 "$HS_LOG" 2>/dev/null ;;
+  reboot)
+    # soft-only（默认）下 hidesu reboot 也走软重启：整机重启会让临时 root 直接消失
+    if hs_reboot_soft_only; then
+      printf '%s\n' "重启策略 soft-only：改为软重启（整机重启会中断临时 root 会话）"
+      shift; cmd_softreboot "$@"
+    else
+      svc power reboot 2>/dev/null || reboot
+    fi ;;
+  *) usage ;;
+esac

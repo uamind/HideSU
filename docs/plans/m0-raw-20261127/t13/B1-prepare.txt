@@ -1,0 +1,5 @@
+===B1-prepare===
+等待双锚点（svc 数据目录 + app 进程，≤90s / 间隔 2s）...
+锚点：双就绪
+完成：配置就绪 /data/misc/hide_my_applist_nfyyfmewzbmaotym/config.json（锚点 svc=1 app=1；app 首写=preexisting）
+rc=0 elapsed=1795768292s

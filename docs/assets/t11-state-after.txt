@@ -1,0 +1,29 @@
+REBOOT_FALLBACK=1
+KMI=android15-6.6
+ZYGISK_GATE=open
+FAILED_AT=
+FAILED_REASON=
+REBOOT_COUNT=1
+REBOOT_MODE=soft
+REBOOT_STEPS=soft
+S2_KEYBOX=ok
+S2_PARTIAL=0
+S2_PARTIAL_REASON=
+LAST_RESUME_FROM=S2
+LAST_RESUME_RESULT=done
+LAST_RESUME_TO=S2
+LAST_RESUME_TS=1795746553
+LAST_RESUME_AT=2026-11-27 10:29:13
+PENDING_REBOOT=0
+PENDING_STAGE=
+PENDING_BOOT=
+PIPELINE_TO=S5
+FG_STATE=loaded
+SCORE=71
+STAGE_STATUS=done
+STAGE=DONE
+LAST_TS=1795746561
+PIPELINE_ON=0
+SERVICE_GEN=1795746578.2972
+===
+{"ok":true,"stage":"S5","status":"done","dry_run":false,"next":"DONE","failed":"","skipped":"","steps":[{"name":"apply","status":"ok","detail":"OK deps=off susfs=on mount=on props=on apps=partial integrity=on"},{"name":"check","status":"ok","detail":"评分 71/100（root 视角，最终裁决以检测器实测为准）"}],"state":{"stage":"S5","next":"DONE","pending_reboot":0,"pending_stage":"","failed_at":"","zygisk_gate":"open","kmi":"android15-6.6","score":"71","s2_partial":0,"s2_keybox":"ok"},"ts":1795746560}

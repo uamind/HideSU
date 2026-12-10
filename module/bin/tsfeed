@@ -1,0 +1,610 @@
+#!/system/bin/sh
+###############################################################################
+# HideSU · TrickyStore / TEESim 配置链注入器（v3.0）
+#
+#   targets   幂等写 /data/adb/tricky_store/target.txt
+#             （不重复追加；容错 CRLF / 空行 / 行尾空格；包名! 视为「排除」去重）
+#   enable    删除 /data/adb/modules/tricky_store/disable
+#             （TrickyStore 只认 disable 文件判「停用」，删除即启用；需重启才加载）
+#   keybox    校验/搬运 keybox：预置 $HS_BASE/config/keybox.xml 命中白名单则搬运到 TrickyStore
+#             （sha256 白名单 $HS_BASE/config/keybox_whitelist，决策 K；未命中=软件 keybox 标红）
+#   keybox adopt [PATH]
+#             PB-02 方案 B：校验源 keybox（默认预置路径）-> sha256 白名单校验（前缀/全串命中才放行）
+#             -> 搬运 TrickyStore（同 hash 幂等）-> 实测完整 64hex 回填白名单（替换占位行，注释保留）
+#             -> 单行 JSON {ok,source,sha256,mode:prefix|full,adopted}；全程 .hidesu-pre 快照回滚
+#   gate      S2 证明链门禁判定，机器可读一行：keybox-ok / need-reboot / partial / ts-missing
+#             （K 后：keybox-ok 需 sha256 命中白名单；未命中/白名单缺失或为空 -> partial）
+#             （PB-02 方案 B：白名单 64hex 全串相等 或 ≤16hex 占位条目按前缀匹配，占位命中同样放行）
+#   status    人读状态（模块 / 启用标记 / target.txt / keybox / TEESim / S2 标记）
+#   json      单行 JSON（WebUI 用）
+#   revert    还原 target.txt.hidesu-bak
+#
+# 依据：docs/plans/16 §4.1（target.txt）、§3-S2（keybox → TEESim 顺序）、F2（缺失不中断）
+#
+# 环境变量（离线/沙箱验证用，真机默认值不变）：
+#   TS_DIR        TrickyStore 数据目录（默认 /data/adb/tricky_store）
+#   TS_MOD        TrickyStore 模块目录（默认 /data/adb/modules/tricky_store）
+#   TS_TMPL       常驻条目模板（默认 $MODDIR/config/ts_targets.conf）
+#   TS_DETECTORS  检测器包名清单（空格分隔）
+###############################################################################
+set -u
+
+MODDIR=${0%/*}
+MODDIR=${MODDIR%/bin}
+[ -f "$MODDIR/config/ts_targets.conf" ] || MODDIR="${TS_MODDIR:-/data/adb/modules/hidesu_oneshot}"
+for _tslib in "$MODDIR/bin/lib.sh" /data/adb/modules/hidesu_oneshot/bin/lib.sh; do
+  [ -f "$_tslib" ] && { . "$_tslib"; break; }
+done
+
+TS_DIR="${TS_DIR:-/data/adb/tricky_store}"
+TS_MOD="${TS_MOD:-/data/adb/modules/tricky_store}"
+TS_TMPL_OVR="${TS_TMPL:-}"
+TS_DETECTORS="${TS_DETECTORS:-com.chunqiunativecheck com.zhenxi.hunter com.reveny.nativecheck icu.nullptr.applistdetector}"
+BAK=".hidesu-bak"
+PRE=".hidesu-pre"   # 单次写操作前快照（adopt 等写路径自动回滚用，与 hmafeed/teesimfeed 同约定）
+
+# 决策 K（doc19 §4.3）：预置 keybox 与 sha256 白名单（环境变量可覆盖，离线/沙箱验证用）
+KB_PRESET="${KB_PRESET:-${HS_BASE:-/data/adb/hidesu}/config/keybox.xml}"
+KB_WL="${KB_WL:-${HS_BASE:-/data/adb/hidesu}/config/keybox_whitelist}"
+
+# t10 双保险：$HS_BASE/config 可能因安装层旧版缺陷未创建（v3.0.0 customize.sh 花括号写法
+# 在 busybox ash 下失效，设备实证只生成字面目录）——KB 读取/回填前先补建
+# （复用 hidesu config import 的写时 mkdir 先例；mkdir -p 幂等，目录已在时零副作用）。
+ts_cfg_dir_ensure() { mkdir -p "${KB_PRESET%/*}" "${KB_WL%/*}" 2>/dev/null; return 0; }
+
+# ---------------------------------------------------------------- 路径
+ts_target() { printf '%s/target.txt' "$TS_DIR"; }
+ts_keybox() { printf '%s/keybox.xml' "$TS_DIR"; }
+
+ts_tmpl() {
+  for _t in "$TS_TMPL_OVR" "$MODDIR/config/ts_targets.conf" /data/adb/modules/hidesu_oneshot/config/ts_targets.conf; do
+    [ -n "$_t" ] || continue
+    [ -f "$_t" ] && { printf '%s' "$_t"; return 0; }
+  done
+  return 1
+}
+
+ts_installed() { [ -d "$TS_MOD" ] || [ -d "$TS_DIR" ]; }
+ts_enabled() { [ ! -e "$TS_MOD/disable" ]; }
+
+# ---------------- keybox 白名单 / sha256（决策 K） ----------------
+ts_kb_sha() { # FILE -> 64hex（stdout）；文件缺失或无 sha256 工具(nosha) 返回 1，由调用方降级
+  [ -s "$1" ] || return 1
+  _ksha=$(hs_sha256 "$1" 2>/dev/null)
+  case "$_ksha" in
+    ''|nosha) return 1 ;;
+    *) printf '%s' "$_ksha"; return 0 ;;
+  esac
+}
+
+ts_wl_entries() { # 有效白名单条目（64 位小写 hex=全串匹配；1-16 位小写 hex=前缀占位；# 注释行/空行/其它非法行忽略）
+  [ -f "$KB_WL" ] || return 0
+  grep -vE '^[[:space:]]*(#|$)' "$KB_WL" 2>/dev/null | tr -d '\r' | \
+    sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | grep -E '^[0-9a-f]{64}$|^[0-9a-f]{1,16}$'
+}
+
+# PB-02 方案 B：命中方式写入 TS_WL_MODE（full=64hex 全串相等 / prefix=≤16hex 占位前缀命中 / 空=未命中）、
+# 命中条目写入 TS_WL_ENTRY（adopt 回填用它定位占位行）。每次调用先重置，调用方需即时取用。
+TS_WL_MODE=""; TS_WL_ENTRY=""
+ts_wl_hit() { # HASH -> 0=命中 1=未命中 2=白名单缺失/为空（两者都按可疑处理，不静默放行）
+  TS_WL_MODE=""; TS_WL_ENTRY=""
+  _wh="$1"
+  _wl=$(ts_wl_entries)
+  [ -n "$_wl" ] || return 2
+  if printf '%s\n' "$_wl" | grep -qxF "$_wh"; then
+    TS_WL_MODE=full; TS_WL_ENTRY="$_wh"; return 0
+  fi
+  # 前缀语义：≤16hex 占位条目按前缀匹配（占位 64c02ace 命中真 keybox sha256 前缀；
+  # sw 57ff10ee… 无条目匹配其前缀，仍然被拒）。
+  # 前缀测试用参数展开（bash 3.2/mksh 不兼容 case 进 $( )，仓库同规避；${_wh#"$_e"} 为字面前缀剥离）。
+  _wl_entry=$(printf '%s\n' "$_wl" | grep -vE '^[0-9a-f]{64}$' | while IFS= read -r _e; do
+    if [ "${_wh#"$_e"}" != "$_wh" ]; then
+      printf '%s' "$_e"
+      break
+    fi
+  done)
+  case "$_wl_entry" in
+    '') return 1 ;;
+    *)  TS_WL_MODE=prefix; TS_WL_ENTRY="$_wl_entry"; return 0 ;;
+  esac
+}
+
+ts_wl_count() { _wn=$(ts_wl_entries | grep -c .) || _wn=0; echo "$_wn"; }
+
+# 预置 keybox 校验搬运（静默，gate 与 keybox 子命令共用；幂等：生效件同 hash 跳过）
+# rc: 0=已就位（本次搬运或同 hash） 1=未搬运（预置缺失/未命中白名单/cp 失败） 2=nosha
+ts_preset_adopt() {
+  [ -s "$KB_PRESET" ] || return 1
+  _psha=$(ts_kb_sha "$KB_PRESET") || return 2
+  ts_wl_hit "$_psha" || return 1        # 未命中白名单（含缺失/为空）一律不搬运
+  _tgt=$(ts_keybox)
+  _tsha=$(ts_kb_sha "$_tgt") || _tsha=""
+  if [ "$_tsha" != "$_psha" ]; then
+    mkdir -p "$TS_DIR" 2>/dev/null
+    cp -f "$KB_PRESET" "$_tgt" 2>/dev/null || return 1
+  fi
+  return 0
+}
+
+# ---------------------------------------------------------------- 条目校验
+# 合法条目：包名（含点）可带一个 ! 表示排除
+ts_pkg_ok() {
+  _n=${1%!}
+  case "$_n" in ''|*[!A-Za-z0-9._]*) return 1 ;; esac
+  case "$_n" in *.*) return 0 ;; esac
+  return 1
+}
+
+# 现有条目里的包名（去 CR / 行尾空格 / 末尾 !），按出现顺序去重
+ts_seen() {
+  _t=$(ts_target)
+  [ -f "$_t" ] || return 0
+  tr -d '\r' < "$_t" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | sed 's/!$//' | grep -E '^[A-Za-z0-9._]+$' | awk '!seen[$0]++'
+}
+
+ts_count() {
+  _t=$(ts_target)
+  [ -f "$_t" ] || { echo 0; return 0; }
+  _n=$(grep -cE '^[[:space:]]*[^[:space:]]' "$_t" 2>/dev/null) || _n=0
+  [ -n "$_n" ] || _n=0
+  echo "$_n"
+}
+
+ts_invalid_count() {
+  _t=$(ts_target)
+  [ -f "$_t" ] || { echo 0; return 0; }
+  _n=$(grep -vE '^[[:space:]]*(#.*)?$' "$_t" 2>/dev/null | grep -cvE '^[[:space:]]*[A-Za-z0-9._]+!?[[:space:]]*$') || _n=0
+  [ -n "$_n" ] || _n=0
+  echo "$_n"
+}
+
+# 期望写入的条目：常驻模板 + 配置目标 + 已装检测器（pm 不可用或未装检测器时铺满静态清单）
+ts_desired() {
+  _out=""
+  _t=$(ts_tmpl) && _out=$(grep -vE '^[[:space:]]*(#|$)' "$_t" 2>/dev/null | tr -d '\r' | sed 's/[[:space:]]*$//')
+  if command -v hs_targets >/dev/null 2>&1; then
+    _out="$_out $(hs_targets 2>/dev/null)"
+  fi
+  _det=""
+  _pl=$(pm list packages 2>/dev/null)
+  if printf '%s' "$_pl" | grep -q '^package:'; then
+    for _p in $TS_DETECTORS; do
+      printf '%s' "$_pl" | grep -qx "package:$_p" && _det="$_det $_p"
+    done
+  fi
+  [ -z "$_det" ] && _det="$TS_DETECTORS"
+  printf '%s %s' "$_out" "$_det"
+}
+
+# ---------------------------------------------------------------- targets
+cmd_targets() {
+  _dry=0
+  [ "${1:-}" = "--dry-run" ] && _dry=1
+  if ! ts_installed; then
+    echo "TrickyStore 未安装（缺 $TS_DIR 与 ${TS_DIR}）"
+    return 1
+  fi
+  _t=$(ts_target)
+  _seen=$(ts_seen)
+  _tmp="$_t.hs-add.$$"
+  : > "$_tmp" 2>/dev/null || { echo "临时文件不可写：$_tmp"; return 1; }
+  _add=0
+  for _p in $(ts_desired); do
+    [ -n "$_p" ] || continue
+    if ! ts_pkg_ok "$_p"; then echo "  ! 跳过非法条目: $_p" >&2; continue; fi
+    _n=${_p%!}
+    if printf '%s\n' "$_seen" | grep -qxF "$_n"; then continue; fi
+    _seen="$_seen
+$_n"
+    printf '%s\n' "$_p" >> "$_tmp"
+    _add=$((_add + 1))
+  done
+  if [ "$_add" -eq 0 ]; then
+    rm -f "$_tmp" 2>/dev/null
+    echo "已是最新：target.txt $(ts_count) 行（无新增）"
+    return 0
+  fi
+  if [ "$_dry" = 1 ]; then
+    echo "dry-run：将追加 $_add 条 -> $_t"
+    sed 's/^/  + /' "$_tmp"
+    rm -f "$_tmp" 2>/dev/null
+    return 0
+  fi
+  [ -f "$_t$BAK" ] || { [ -f "$_t" ] && cp -f "$_t" "$_t$BAK" 2>/dev/null; }
+  mkdir -p "$TS_DIR" 2>/dev/null
+  # 原文件末尾缺换行时先补一个，避免新条目粘在最后一行
+  if [ -s "$_t" ] && [ -n "$(tail -c 1 "$_t" 2>/dev/null)" ]; then printf '\n' >> "$_t"; fi
+  if ! cat "$_tmp" >> "$_t" 2>/dev/null; then
+    rm -f "$_tmp" 2>/dev/null
+    echo "写入失败：$_t"
+    return 1
+  fi
+  rm -f "$_tmp" 2>/dev/null
+  chmod 644 "$_t" 2>/dev/null
+  _bad=$(ts_invalid_count)
+  if [ "$_bad" -gt 0 ] 2>/dev/null; then
+    echo "完成：target.txt $(ts_count) 行（新增 ${_add}，含 $_bad 行非包名条目）"
+  else
+    echo "完成：target.txt $(ts_count) 行（新增 ${_add}）"
+  fi
+  return 0
+}
+
+# ---------------------------------------------------------------- enable
+cmd_enable() {
+  if ! ts_installed; then
+    echo "TrickyStore 未安装（缺 ${TS_MOD}）"
+    return 1
+  fi
+  if [ -e "$TS_MOD/disable" ]; then
+    if rm -f "$TS_MOD/disable" 2>/dev/null; then
+      echo "启用：已删除 disable 标记（重启后生效）"
+      return 0
+    fi
+    echo "启用失败：无法删除 $TS_MOD/disable"
+    return 1
+  fi
+  echo "已启用：无 disable 标记"
+  return 0
+}
+
+# ---------------------------------------------------------------- keybox（K：校验/搬运/白名单报告）
+cmd_keybox() {
+  ts_cfg_dir_ensure
+  if ! ts_installed; then echo "TrickyStore 未安装"; return 1; fi
+  _tgt=$(ts_keybox)
+  if [ -s "$KB_PRESET" ]; then
+    if _psha=$(ts_kb_sha "$KB_PRESET"); then
+      ts_wl_hit "$_psha"; _wlrc=$?; _pmode="$TS_WL_MODE"
+      case "$_wlrc" in
+        0) if [ "$_pmode" = "prefix" ]; then
+             _pm="预置 $KB_PRESET sha256=$_psha 白名单前缀命中（prefix-match 占位）—— 执行 hidesu keybox adopt 回填完整 64hex"
+           else
+             _pm="预置 $KB_PRESET sha256=$_psha 白名单命中"
+           fi
+           if ts_preset_adopt; then
+             _tsha=$(ts_kb_sha "$_tgt") || _tsha=""
+             if [ "$_tsha" = "$_psha" ]; then _pm="${_pm}（生效件同 hash，幂等跳过）"
+             else _pm="${_pm}（已搬运 -> ${_tgt}）"; fi
+           else
+             _pm="${_pm}（搬运失败）"
+           fi
+           echo "$_pm" ;;
+        1) echo "预置 $KB_PRESET sha256=$_psha 未命中白名单（不搬运，视同软件 keybox 可疑）" ;;
+        *) echo "预置 $KB_PRESET 白名单缺失/为空（不搬运，宁可可疑不放行）" ;;
+      esac
+    else
+      echo "预置 $KB_PRESET 存在但无 sha256 工具（nosha，不搬运）"
+    fi
+  else
+    echo "预置 $KB_PRESET 不存在（用户可 put 真 keybox 到该路径，gate 会自动校验搬运）"
+  fi
+  echo "白名单 ${KB_WL}（有效条目 $(ts_wl_count)）"
+  if [ -s "$_tgt" ]; then
+    if _sha=$(ts_kb_sha "$_tgt"); then
+      ts_wl_hit "$_sha"; _wlrc=$?; _emode="$TS_WL_MODE"
+      case "$_wlrc" in
+        0) if [ "$_emode" = "prefix" ]; then
+             echo "生效: ${_tgt}（sha256=${_sha}）prefix-match 白名单前缀命中（占位待回填：hidesu keybox adopt）"
+           else
+             echo "生效: ${_tgt}（sha256=${_sha}，白名单命中）"
+           fi
+           return 0 ;;
+        1) echo "生效: ${_tgt}（sha256=${_sha}）—— 正在使用软件 keybox（未命中白名单）"; return 0 ;;
+        *) echo "生效: ${_tgt}（sha256=${_sha}）—— 白名单缺失/为空，不放行"; return 0 ;;
+      esac
+    fi
+    echo "生效: ${_tgt}（$(wc -c < "$_tgt" 2>/dev/null | tr -d ' ') 字节，nosha 无法校验，按存在判定）"
+    return 0
+  fi
+  if [ -e "$_tgt" ]; then echo "生效: $_tgt 存在但为空"; else echo "生效: $_tgt 不存在"; fi
+  return 1
+}
+
+# ---------------------------------------------------------------- keybox adopt（PB-02 方案 B）
+# 用法: tsfeed keybox adopt [PATH]（hidesu keybox adopt [PATH] 路由至此）
+#   PATH 默认 $KB_PRESET（真机 /data/adb/hidesu/config/keybox.xml）
+#   流程: ①源 XML 非空校验 -> ②sha256 -> ③白名单前缀/全串命中才放行（未命中退非 0 并说明）
+#         -> ④搬运 tricky_store/keybox.xml（同 hash 幂等）-> ⑤mode=prefix 时把实测完整 64hex
+#           回填白名单（替换命中的占位行，注释行原样保留）-> ⑥单行 JSON {ok,source,sha256,mode,adopted}
+#   语义: adopted=true 表示本次实际执行了搬运或白名单回填；false=已绑定（幂等重跑，同 hash 且白名单已全）
+#   纪律: 搬运/回填目标全程 .hidesu-pre 快照，任一步失败逐字节回滚后再退非 0；stdout 恒单行 JSON
+cmd_keybox_adopt() {
+  _src="${1:-$KB_PRESET}"
+  _kbtgt=$(ts_keybox)
+  _aj() { # SHA SRC MODE —— 失败统一出口：stderr 说明由调用方先打，stdout 恒单行 JSON
+    printf '{"ok":false,"source":"%s","sha256":"%s","mode":"%s","adopted":false}\n' \
+      "$(hs_json_safe "$2")" "$(hs_json_safe "$1")" "$(hs_json_safe "$3")"
+  }
+  _adopt_rollback() { # 任一步失败：keybox 与白名单都回滚到 .hidesu-pre
+    rm -f "${KB_WL}.adopt.$$" 2>/dev/null
+    if [ "$_kb_snapped" = "1" ]; then
+      cp -f "${_kbtgt}$PRE" "$_kbtgt" 2>/dev/null
+      rm -f "${_kbtgt}$PRE" 2>/dev/null
+    elif [ "$_kb_existed" = "0" ] && [ "$_copied" = "1" ]; then
+      rm -f "$_kbtgt" 2>/dev/null
+    fi
+    if [ -f "${KB_WL}$PRE" ]; then
+      cp -f "${KB_WL}$PRE" "$KB_WL" 2>/dev/null
+      rm -f "${KB_WL}$PRE" 2>/dev/null
+    fi
+  }
+  _kb_snapped=0; _kb_existed=0; _copied=0; _wlwritten=0
+  [ -f "$_kbtgt" ] && _kb_existed=1
+  ts_cfg_dir_ensure   # 白名单回填写 $KB_WL 前确保目录存在（t10 双保险）
+  if ! ts_installed; then
+    echo "失败：TrickyStore 未安装（缺 $TS_DIR / ${TS_MOD}），无从搬运" >&2
+    _aj "" "$_src" "none"; return 1
+  fi
+  if [ ! -s "$_src" ]; then
+    echo "失败：源 keybox 缺失或为空: ${_src}" >&2
+    _aj "" "$_src" "none"; return 1
+  fi
+  _asha=$(ts_kb_sha "$_src") || {
+    echo "失败：sha256 计算不可用（nosha），无法校验白名单，中止（不搬运不回填）" >&2
+    _aj "nosha" "$_src" "none"; return 1
+  }
+  case "$_asha" in
+    [0-9a-f]*) : ;;
+    *) echo "失败：sha256 非法: $_asha" >&2; _aj "$_asha" "$_src" "none"; return 1 ;;
+  esac
+  # ③ 白名单校验（前缀或全串命中才放行）
+  ts_wl_hit "$_asha"; _arc=$?
+  case "$_arc" in
+    0) _amode="$TS_WL_MODE"; _aentry="$TS_WL_ENTRY" ;;
+    1) echo "失败：sha256=$_asha 未命中白名单（${KB_WL}）——按软件 keybox 拒绝搬运与回填" >&2
+       _aj "$_asha" "$_src" "none"; return 1 ;;
+    *) echo "失败：白名单缺失或为空（${KB_WL}）——宁可可疑不放行，中止" >&2
+       _aj "$_asha" "$_src" "none"; return 1 ;;
+  esac
+  # ④ 搬运（同 hash 幂等）
+  if [ "$_kb_existed" = "1" ]; then
+    _tsha=$(ts_kb_sha "$_kbtgt") || _tsha=""
+  else
+    _tsha=""
+  fi
+  if [ "$_tsha" != "$_asha" ]; then
+    if [ "$_kb_existed" = "1" ]; then
+      cp -f "$_kbtgt" "${_kbtgt}$PRE" 2>/dev/null || {
+        echo "失败：.hidesu-pre 快照失败，中止" >&2
+        _aj "$_asha" "$_src" "$_amode"; return 1; }
+      _kb_snapped=1
+    fi
+    mkdir -p "$TS_DIR" 2>/dev/null
+    if ! cp -f "$_src" "${_kbtgt}.adopt.$$" 2>/dev/null; then
+      _adopt_rollback
+      echo "失败：搬运失败（无法写入 ${_kbtgt}）" >&2
+      _aj "$_asha" "$_src" "$_amode"; return 1
+    fi
+    if ! mv -f "${_kbtgt}.adopt.$$" "$_kbtgt" 2>/dev/null; then
+      rm -f "${_kbtgt}.adopt.$$" 2>/dev/null
+      _adopt_rollback
+      echo "失败：搬运失败（mv ${_kbtgt} 失败）" >&2
+      _aj "$_asha" "$_src" "$_amode"; return 1
+    fi
+    chmod 644 "$_kbtgt" 2>/dev/null
+    _copied=1
+  fi
+  # ⑤ 白名单回填（mode=prefix：占位行 -> 实测完整 64hex；mode=full：白名单已是完整值，无需回填）
+  if [ "$_amode" = "prefix" ]; then
+    if [ -f "$KB_WL" ]; then
+      cp -f "$KB_WL" "${KB_WL}$PRE" 2>/dev/null || {
+        _adopt_rollback
+        echo "失败：白名单快照失败，已回滚，中止" >&2
+        _aj "$_asha" "$_src" "$_amode"; return 1; }
+      _wl_tmp="${KB_WL}.adopt.$$"
+      if ! : > "$_wl_tmp" 2>/dev/null; then
+        _adopt_rollback
+        echo "失败：白名单临时文件不可写，已回滚，中止" >&2
+        _aj "$_asha" "$_src" "$_amode"; return 1
+      fi
+      _wl_done=0
+      while IFS= read -r _line || [ -n "$_line" ]; do
+        _tl=$(printf '%s' "$_line" | tr -d '\r' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+        if [ "$_wl_done" = "0" ] && [ "$_tl" = "$_aentry" ]; then
+          printf '%s\n' "$_asha" >> "$_wl_tmp"
+          _wl_done=1
+        else
+          printf '%s\n' "$_line" >> "$_wl_tmp"
+        fi
+      done < "$KB_WL"
+      [ "$_wl_done" = "0" ] && printf '%s\n' "$_asha" >> "$_wl_tmp"   # 占位行未在原文命中（异常）：追加完整值兜底
+      if ! mv -f "$_wl_tmp" "$KB_WL" 2>/dev/null; then
+        _adopt_rollback
+        echo "失败：白名单回填写回失败，已逐字节回滚" >&2
+        _aj "$_asha" "$_src" "$_amode"; return 1
+      fi
+      chmod 644 "$KB_WL" 2>/dev/null
+      _wlwritten=1
+    else
+      printf '%s\n' "$_asha" >> "$KB_WL" 2>/dev/null && _wlwritten=1
+    fi
+    # 回填后复核：完整 64hex 必须以 full 方式命中，否则视为写坏，回滚
+    ts_wl_hit "$_asha"; _vrc=$?
+    if [ "$_vrc" != "0" ] || [ "$TS_WL_MODE" != "full" ]; then
+      _adopt_rollback
+      echo "失败：回填后白名单复核未通过，已逐字节回滚" >&2
+      _aj "$_asha" "$_src" "$_amode"; return 1
+    fi
+  fi
+  # 成功：清理单次快照与临时件（.hidesu-bak 不动）
+  rm -f "${_kbtgt}$PRE" "${KB_WL}$PRE" "${_kbtgt}.adopt.$$" "${KB_WL}.adopt.$$" 2>/dev/null
+  _adopted=false
+  if [ "$_copied" = "1" ] || [ "$_wlwritten" = "1" ]; then _adopted=true; fi
+  [ "$_copied" = "1" ] && echo "adopt: 已搬运 ${_src} -> ${_kbtgt}" >&2
+  [ "$_wlwritten" = "1" ] && echo "adopt: 白名单占位行 ${_aentry} 已回填为完整 64hex（${KB_WL}）" >&2
+  printf '{"ok":true,"source":"%s","sha256":"%s","mode":"%s","adopted":%s}\n' \
+    "$(hs_json_safe "$_src")" "$_asha" "$_amode" "$_adopted"
+  return 0
+}
+# ---------------------------------------------------------------- gate（S2 门禁，K 后统一逻辑）
+# stdout 恒为单值：ts-missing | keybox-ok | need-reboot | partial（禁写其它行，cmd_json 内嵌调用）
+#   ts-missing  ：TrickyStore 未安装
+#   need-reboot ：刚启用（--just-enabled 1）或刚装待重启（--pre-installed 0）
+#   keybox-ok   ：生效 keybox 命中 sha256 白名单（全串相等或 ≤16hex 占位前缀命中；预置命中时自动搬运到 TrickyStore）
+#   partial     ：keybox 在但校验可疑（未命中白名单=软件 keybox / 白名单缺失或为空）或无 keybox
+#   nosha 降级  ：无 sha256 工具时退回 K 前 [ -s ] 行为（keybox 存在即 ok），状态字段注记 nosha
+cmd_gate() {
+  _pre=1; _en=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --pre-installed)
+        [ $# -ge 2 ] && { _pre="$2"; shift 2; } || shift ;;
+      --just-enabled)
+        [ $# -ge 2 ] && { _en="$2"; shift 2; } || shift ;;
+      *) shift ;;
+    esac
+  done
+  if ! ts_installed; then echo ts-missing; return 0; fi
+  # 本次刚删除 disable 标记：模块尚未加载，必须先重启（keybox 在不在都要重启）
+  if [ "$_en" = "1" ]; then echo need-reboot; return 0; fi
+  # ① 预置 keybox（用户 put 到 hidesu/config）：sha256 命中白名单才搬运（幂等，同 hash 跳过）
+  ts_cfg_dir_ensure
+  ts_preset_adopt >/dev/null 2>&1
+  # ② 生效 keybox（tricky_store）判定
+  _tgt=$(ts_keybox)
+  if [ -s "$_tgt" ]; then
+    if _gsha=$(ts_kb_sha "$_tgt"); then
+      ts_wl_hit "$_gsha"; _grc=$?
+      case "$_grc" in
+        0) echo keybox-ok ;;
+        *) echo partial ;;      # 未命中白名单（软件 keybox）或白名单缺失/为空 -> 可疑
+      esac
+      return 0
+    fi
+    echo keybox-ok              # nosha：降级 K 前 [ -s ] 行为
+    return 0
+  fi
+  if [ "$_pre" = "0" ]; then echo need-reboot; return 0; fi
+  echo partial
+  return 0
+}
+
+# ---------------------------------------------------------------- status / json / revert
+ts_ts_desc() {
+  if ! ts_installed; then printf '未安装'; return 0; fi
+  _v=""
+  command -v hs_mod_version >/dev/null 2>&1 && _v=$(hs_mod_version tricky_store 2>/dev/null)
+  if ts_enabled; then
+    printf '已安装%s（启用）' "${_v:+ $_v}"
+  else
+    printf '已安装%s（disable 标记：停用）' "${_v:+ $_v}"
+  fi
+}
+
+ts_teesim_desc() {
+  for _m in teesim teesimulator; do
+    if command -v hs_mod_installed >/dev/null 2>&1 && hs_mod_installed "$_m"; then
+      _v=$(hs_mod_version "$_m" 2>/dev/null)
+      printf '已安装%s' "${_v:+ $_v}"
+      return 0
+    fi
+  done
+  printf '未安装'
+}
+
+ts_s2_desc() {
+  _p=$(hs_stage_get S2_PARTIAL "" 2>/dev/null)
+  if [ "$_p" = "1" ]; then
+    printf 'PARTIAL（%s）' "$(hs_stage_get S2_PARTIAL_REASON "keybox 缺失" 2>/dev/null)"
+    return 0
+  fi
+  _k=$(hs_stage_get S2_KEYBOX "" 2>/dev/null)
+  if [ -n "$_k" ]; then printf '正常（keybox %s）' "$_k"; else printf '未记录'; fi
+}
+
+cmd_status() {
+  ts_cfg_dir_ensure
+  echo "TrickyStore : $(ts_ts_desc)"
+  echo "target.txt  : $(ts_count) 行"
+  _t=$(ts_target)
+  if [ -s "$_t" ]; then
+    sed 's/^/  /' "$_t" | head -12
+    [ "$(ts_count)" -gt 12 ] && echo "  …"
+  else
+    echo "  （空）"
+  fi
+  if [ -s "$(ts_keybox)" ]; then
+    if _ksha=$(ts_kb_sha "$(ts_keybox)"); then
+      ts_wl_hit "$_ksha"; _wlrc=$?; _stmode="$TS_WL_MODE"
+      case "$_wlrc" in
+        0) if [ "$_stmode" = "prefix" ]; then
+             echo "keybox      : 存在（sha256=${_ksha}）⚠ prefix-match 白名单前缀命中 —— 执行 hidesu keybox adopt 回填完整 64hex"
+           else
+             echo "keybox      : 存在（sha256=${_ksha}，白名单命中）"
+           fi ;;
+        *) echo "keybox      : 存在（sha256=${_ksha}）⚠ 正在使用软件 keybox（未命中白名单/白名单为空）" ;;
+      esac
+    else
+      echo "keybox      : 存在（$(wc -c < "$(ts_keybox)" 2>/dev/null | tr -d ' ') 字节，nosha 无法校验）"
+    fi
+  else
+    echo "keybox      : 缺失"
+  fi
+  echo "keybox 预置 : ${KB_PRESET}（$([ -s "$KB_PRESET" ] && echo 已放 || echo 未放)）"
+  echo "keybox 白名单: ${KB_WL}（有效条目 $(ts_wl_count)）"
+  # PB-02 方案 B③：gate=partial（此处只读复算，不触发搬运）且预置 keybox 已放时，引导 adopt 完成绑定
+  if ts_installed; then
+    _hint_partial=0
+    if [ -s "$(ts_keybox)" ]; then
+      if _h_sha=$(ts_kb_sha "$(ts_keybox)"); then
+        ts_wl_hit "$_h_sha" >/dev/null 2>&1 || _hint_partial=1   # nosha 降级=keybox-ok，不提示
+      fi
+    else
+      _hint_partial=1
+    fi
+    if [ "$_hint_partial" = "1" ] && [ -s "$KB_PRESET" ]; then
+      echo "提示        : 检测到预置 keybox —— 执行 hidesu keybox adopt 完成绑定"
+    fi
+  fi
+  echo "TEESim      : $(ts_teesim_desc)"
+  echo "S2 标记     : $(ts_s2_desc)"
+  [ -f "$_t$BAK" ] && echo "备份        : $_t$BAK"
+  return 0
+}
+
+cmd_json() {
+  _kb=0; [ -s "$(ts_keybox)" ] && _kb=1
+  _en=0; ts_enabled && _en=1
+  _ts=0; ts_installed && _ts=1
+  _te=0
+  for _m in teesim teesimulator; do
+    if command -v hs_mod_installed >/dev/null 2>&1 && hs_mod_installed "$_m"; then _te=1; fi
+  done
+  # K：keybox_state ∈ ok（命中白名单）/ soft（存在但未命中=软件 keybox）/ nosha（无法校验）/ missing
+  _kbst=missing; _kbmode=""
+  if [ -s "$(ts_keybox)" ]; then
+    if _jsha=$(ts_kb_sha "$(ts_keybox)"); then
+      ts_wl_hit "$_jsha" && _kbst=ok || _kbst=soft
+      _kbmode="$TS_WL_MODE"   # cmd_gate 内嵌调用会重置 TS_WL_MODE，先取快照
+    else
+      _kbst=nosha
+    fi
+  fi
+  _kbnote=""
+  case "$_kbst" in
+    ok)   [ "$_kbmode" = "prefix" ] && _kbnote="prefix-match 白名单前缀命中，执行 hidesu keybox adopt 回填完整 64hex" ;;
+    soft) _kbnote="正在使用软件 keybox" ;;
+  esac
+  printf '{"tricky_store":%s,"enabled":%s,"target_lines":%s,"keybox":%s,"teesim":%s,"gate":"%s","s2_partial":"%s","keybox_state":"%s","keybox_note":"%s"}\n'     "$_ts" "$_en" "$(ts_count)" "$_kb" "$_te" "$(cmd_gate)" "$(hs_stage_get S2_PARTIAL "" 2>/dev/null)" "$_kbst" "$(hs_json_safe "$_kbnote")"
+}
+
+cmd_revert() {
+  _t=$(ts_target)
+  [ -f "$_t$BAK" ] || { echo "没有备份可还原（${_t}${BAK}）"; return 1; }
+  cp -f "$_t$BAK" "$_t" && chmod 644 "$_t" 2>/dev/null
+  echo "已还原：target.txt $(ts_count) 行"
+  return 0
+}
+
+case "${1:-status}" in
+  status) cmd_status ;;
+  targets) shift; cmd_targets "${1:-}" ;;
+  enable)  cmd_enable ;;
+  keybox)  shift
+           if [ "${1:-}" = "adopt" ]; then shift; cmd_keybox_adopt "${1:-}"; else cmd_keybox "$@"; fi ;;
+  gate)    shift; cmd_gate "$@" ;;
+  json)    cmd_json ;;
+  revert)  cmd_revert ;;
+  *) echo "用法: tsfeed {status|targets [--dry-run]|enable|keybox [adopt [PATH]]|gate [--pre-installed 0|1] [--just-enabled 0|1]|json|revert}"; exit 1 ;;
+esac

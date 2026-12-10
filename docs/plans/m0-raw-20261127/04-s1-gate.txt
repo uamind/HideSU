@@ -1,0 +1,18 @@
+===dry-run-S1===
+/system/bin/sh: stage: inaccessible or not found
+===zygiskd-proc===
+root          5683     1   10839360   4788 do_sys_poll         0 S zn-zygisk-companion64 zygisk-assistant
+root          9875     1   10807676   5316 do_sys_poll         0 S zn-zygisk-companion64 playintegrityfix
+===zygote-pids===
+4810
+===maps-zygote===
+===keybox_whitelist===
+# HideSU keybox sha256 白名单（决策 K / doc19 §4.3 / v3.0.0）
+# 格式：一行一个 64 位小写 hex sha256；# 注释行与空行忽略
+# 语义：gate 命中白名单才 keybox-ok（并自动搬运预置 keybox）；
+#       未命中 -> partial 并标红「正在使用软件 keybox」；
+#       白名单缺失/为空 -> 一律 partial（宁可误报可疑，不静默放行）；
+#       自带软件 keybox（7513B，sha256 57ff10ee...）永远禁止加入本清单
+# 初始值：Pixel 9 真机 keybox sha256 现有记录仅有前缀 64c02ace...（doc19 §4.3），
+#         待用户 put 真机 keybox 后以 sha256sum /data/adb/hidesu/config/keybox.xml 回填完整 64 hex
+64c02ace

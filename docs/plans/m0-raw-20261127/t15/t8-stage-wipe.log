@@ -1,0 +1,27 @@
+==============================================================
+ HideSU v3.0.1 清机回归  DEV=7b9107fd  ZIP=dist/HideSU-3.0.1-rc.zip  DRY=0  FROM=wipe
+ 备份/证据根目录：.backup/regression/20261130-093740
+==============================================================
+[09:37:40] [ok] adb_enabled 写路径自检零匹配（settings get 只读探针除外）
+[09:37:40] === 前置检查 ===
+[09:37:40] [ok] 设备在线且已开机
+[09:37:40] [ok] ADB 只读探针：adb_enabled=1（取证通道固有前提，全程只读）
+[09:37:40] === 阶段 2/5 清机 ===
+/tmp/rv-wipe.sh: 1 file pushed, 0 skipped. 2.9 MB/s (480 bytes in 0.000s)
+    push wipe script
+9
+boot-completed.d
+hybrid-mount
+ksu
+ksud
+metamodule
+modules
+modules_update
+pathmask
+service.d
+zygisksu
+0
+Success
+WIPE_DONE
+[09:37:41] [ok] 清机完成
+[09:37:41] === 全部阶段完成（DRY=0）===

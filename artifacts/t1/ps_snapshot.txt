@@ -1,0 +1,1059 @@
+  PID ARGS                       
+    1 init second_stage
+    2 [kthreadd]
+    3 [rcu_gp]
+    4 [slub_flushwq]
+    5 [netns]
+    9 [mm_percpu_wq]
+   11 [rcu_tasks_kthread]
+   12 [rcu_tasks_trace_kthread]
+   13 [ksoftirqd/0]
+   14 [rcu_preempt]
+   15 [rcuog/0]
+   16 [rcuop/0]
+   17 [rcub/0]
+   18 [rcuc/0]
+   19 [rcu_exp_gp_kthread_worker]
+   20 [rcu_exp_par_gp_kthread_worker]
+   21 [migration/0]
+   22 [idle_inject/0]
+   23 [cpuhp/0]
+   24 [cpuhp/1]
+   25 [idle_inject/1]
+   26 [migration/1]
+   27 [rcuc/1]
+   28 [ksoftirqd/1]
+   30 [kworker/1:0H-events_highpri]
+   31 [rcuop/1]
+   32 [cpuhp/2]
+   33 [idle_inject/2]
+   34 [migration/2]
+   35 [rcuc/2]
+   36 [ksoftirqd/2]
+   38 [kworker/2:0H-events_highpri]
+   39 [rcuop/2]
+   40 [cpuhp/3]
+   41 [idle_inject/3]
+   42 [migration/3]
+   43 [rcuc/3]
+   44 [ksoftirqd/3]
+   47 [rcuop/3]
+   48 [cpuhp/4]
+   49 [idle_inject/4]
+   50 [migration/4]
+   51 [rcuc/4]
+   52 [ksoftirqd/4]
+   55 [rcuog/4]
+   56 [rcuop/4]
+   57 [cpuhp/5]
+   58 [idle_inject/5]
+   59 [migration/5]
+   60 [rcuc/5]
+   61 [ksoftirqd/5]
+   64 [rcuop/5]
+   65 [cpuhp/6]
+   66 [idle_inject/6]
+   67 [migration/6]
+   68 [rcuc/6]
+   69 [ksoftirqd/6]
+   72 [rcuop/6]
+   73 [cpuhp/7]
+   74 [idle_inject/7]
+   75 [migration/7]
+   76 [rcuc/7]
+   77 [ksoftirqd/7]
+   80 [rcuop/7]
+   81 [inet_frag_wq]
+   90 [kauditd]
+   91 [khungtaskd]
+   92 [oom_reaper]
+   93 [writeback]
+   94 [kcompactd0]
+   96 [kblockd]
+   97 [blkcg_punt_bio]
+   98 [edac-poller]
+   99 [devfreq_wq]
+  100 [watchdogd]
+  101 [quota_release_w]
+  104 [kswapd0]
+  105 [kzerod_huge]
+  106 [cifsiod]
+  107 [smb3decryptd]
+  108 [cifsfileinfoput]
+  109 [cifsoplockd]
+  110 [deferredclose]
+  112 [erofs_worker/0]
+  113 [erofs_worker/1]
+  114 [erofs_worker/2]
+  115 [erofs_worker/3]
+  116 [erofs_worker/4]
+  117 [erofs_worker/5]
+  118 [erofs_worker/6]
+  119 [erofs_worker/7]
+  121 [bioset]
+  123 [dmabuf-deferred-free-worker]
+  124 [uas]
+  125 [dm_bufio_cache]
+  126 [mld]
+  127 [ipv6_addrconf]
+  128 [krfcommd]
+  131 [five_wq]
+  145 [sec_abc_wq]
+  146 [irq/15-qcom-scm]
+  147 [gh-watchdog]
+  148 [irq/199-c271000.tsens0]
+  149 [irq/200-c271000.tsens0]
+  150 [irq/201-c272000.tsens1]
+  151 [irq/202-c272000.tsens1]
+  152 [irq/203-c273000.tsens2]
+  153 [irq/204-c273000.tsens2]
+  157 [irq/30-dcvsh-irq-0]
+  160 [irq/31-dcvsh-irq-3]
+  164 [irq/32-dcvsh-irq-7]
+  165 [halt_drain_rqs]
+  166 [core_ctl]
+  167 [kworker/1:1H-kblockd]
+  174 [gh_rm_recv_task]
+  175 [qcom,system-pool-refill-thread]
+  176 [rbin]
+  177 [rbin_shrink]
+  178 [mem_buf_trusted_vm_rcvr]
+  179 [bwmon_wq]
+  180 [irq/38-240b6400.qcom,bwmon-llcc]
+  181 [irq/39-24091000.qcom,bwmon-ddr]
+  182 [irq/68-arm-smmu global fault]
+  183 [irq/69-arm-smmu-context-fault]
+  185 [irq/70-arm-smmu-context-fault]
+  205 [qrtr_ns]
+  207 [irq/294-dp-pmic-irq]
+  208 [irq/296-qcom,qmp-tme]
+  209 [irq/71-arm-smmu-context-fault]
+  210 [scsi_eh_0]
+  211 [scsi_tmf_0]
+  212 [qc_ufs_qos_swq]
+  213 [ufs_eh_wq_0]
+  214 [ufs_clk_gating_]
+  215 [ufs_clkscaling_]
+  222 [irq/269-bcl-lvl0]
+  223 [irq/270-bcl-lvl1]
+  224 [irq/271-bcl-lvl2]
+  225 [nvme-wq]
+  226 [nvme-reset-wq]
+  227 [nvme-delete-wq]
+  229 [hwrng]
+  230 [jbd2/sda23-8]
+  231 [ext4-rsv-conver]
+  233 [kdmflush]
+  234 [kdmflush]
+  235 [kdmflush]
+  236 [kdmflush]
+  237 [kdmflush]
+  238 [kdmflush]
+  239 [kdmflush]
+  240 [kdmflush]
+  241 [kverityd]
+  243 [kdmflush]
+  244 [kverityd]
+  245 [kdmflush]
+  246 [kverityd]
+  247 [kdmflush]
+  248 [kverityd]
+  250 [kdmflush]
+  251 [kverityd]
+  252 [kdmflush]
+  253 [kverityd]
+  254 [kdmflush]
+  255 [kverityd]
+  256 [kdmflush]
+  257 [kverityd]
+  258 [ext4-rsv-conver]
+  259 [kdmflush]
+  260 [kverityd]
+  261 [ext4-rsv-conver]
+  267 init subcontext u:r:vendor_init:s0 17
+  268 ueventd
+  336 com.samsung.android.edgelightingplus
+  368 [kdmflush]
+  373 [kdmflush]
+  374 [kdmflush]
+  375 [kdmflush]
+  376 [kdmflush]
+  378 [kdmflush]
+  379 [kdmflush]
+  380 [kdmflush]
+  381 [kdmflush]
+  382 [kdmflush]
+  384 [kdmflush]
+  386 [kdmflush]
+  388 [kdmflush]
+  389 [kdmflush]
+  390 [kdmflush]
+  391 [kdmflush]
+  392 [kdmflush]
+  393 [kdmflush]
+  395 [kdmflush]
+  396 [kdmflush]
+  397 [kdmflush]
+  398 [kdmflush]
+  399 [kdmflush]
+  400 [kdmflush]
+  401 [kdmflush]
+  402 [kdmflush]
+  403 [kdmflush]
+  405 [kdmflush]
+  406 [kdmflush]
+  407 [kdmflush]
+  408 [kdmflush]
+  409 [kdmflush]
+  417 [ext4-rsv-conver]
+  418 [ext4-rsv-conver]
+  419 [ext4-rsv-conver]
+  420 [ext4-rsv-conver]
+  421 [ext4-rsv-conver]
+  497 [blk_sec_common]
+  528 prng_seeder
+  553 com.instagram.android
+  567 [irq/297-smp2p_2]
+  592 [rimps_wq]
+  597 [irq/298-smp2p_5]
+  637 [irq/73-arm-smmu-context-fault]
+  642 [pmic_glink_rx]
+  643 [irq/300-smp2p_1]
+  644 [pdr_notifier_wq]
+  645 [sdump_wq]
+  646 [accel_wq]
+  647 [prox_wq]
+  648 [flip_cover_dete]
+  711 [adspsleepmon-worker]
+  712 [memlat_wq]
+  713 [irq/42-arm-smmu global fault]
+  714 [irq/74-arm-smmu-context-fault]
+  715 [pmic_glink_rx]
+  810 [pdr_notifier_wq]
+  811 [cdsprm-wq]
+  812 [pdr_notifier_wq]
+  813 [cdsprm-wq-delay]
+  873 [irq/75-arm-smmu-context-fault]
+  913 [kworker/3:0H-fsverity_read_queue]
+  925 [msm_perf:events_notify]
+  966 [irq/274-flash_all_ramp_up]
+  967 [irq/273-flash_all_ramp_down]
+  968 [irq/272-flash_fault]
+  969 [irq/76-arm-smmu-context-fault]
+  970 [khvcd]
+  971 [irq/77-arm-smmu-context-fault]
+  973 [irq/78-arm-smmu-context-fault]
+  974 [cfg80211]
+  975 [irq/79-arm-smmu-context-fault]
+  977 [irq/80-arm-smmu-context-fault]
+  978 [irq/81-arm-smmu-context-fault]
+  979 [irq/82-arm-smmu-context-fault]
+  980 [irq/83-arm-smmu-context-fault]
+  981 [spi0]
+  982 [irq/84-arm-smmu-context-fault]
+  983 [irq/85-arm-smmu-context-fault]
+  984 [irq/86-arm-smmu-context-fault]
+  985 [irq/87-arm-smmu-context-fault]
+  986 [irq/88-arm-smmu-context-fault]
+  987 [irq/89-arm-smmu-context-fault]
+  988 [spi1]
+  989 [irq/90-arm-smmu-context-fault]
+  990 [irq/288-pmr735d-k-temp-alarm]
+  991 [spi2]
+  992 [smcinvoke_shmbridge_postprocess]
+  994 [smcinvoke_object_postprocess]
+  996 [mpcie_wq]
+  997 [spi3]
+  998 [pcie_l1ss_ctrl_]
+  999 [irq/304-pmic_pwrkey]
+ 1000 [irq/305-pmic_resin]
+ 1001 [irq/91-arm-smmu-context-fault]
+ 1002 [pcie_error_wq0]
+ 1003 [irq/92-arm-smmu-context-fault]
+ 1004 [irq/194-int_global_int]
+ 1008 [fw_update]
+ 1010 [irq/352-qbt_ipc]
+ 1011 [fingerprint_deb]
+ 1012 [irq/355-pn547_clk_req]
+ 1013 [cirrus_pwr_wq]
+ 1018 [irq/353-als_rear_sensor_irq]
+ 1019 [irq/356-SUB_CONNECT]
+ 1020 [bootc_wq]
+ 1022 [tsl2585_wq]
+ 1024 [irq/350-max77705-irq]
+ 1031 [irq/357-q6v5 wdog]
+ 1032 [irq/28-generic-irq]
+ 1033 [irq/36-q6v5 wdog]
+ 1034 [uaudio_svc]
+ 1035 [irq/93-arm-smmu-context-fault]
+ 1037 [irq/368-hall]
+ 1038 [pdr_notifier_wq]
+ 1039 audioadsprpcd audiopd
+ 1040 [ngd_master]
+ 1041 [irq/37-q6v5 wdog]
+ 1042 [cs35l43_err]
+ 1043 [cs35l43_mbox]
+ 1044 [irq/369-cs35l43]
+ 1045 logd
+ 1046 lmkd
+ 1047 [cs35l43_err]
+ 1048 [cs35l43_mbox]
+ 1049 [pm_workq]
+ 1050 [msm_cvp_workerq]
+ 1051 [batch_workq]
+ 1052 [irq/207-msm-vidc]
+ 1053 servicemanager
+ 1054 [pm_workerq_iris]
+ 1055 [irq/369-cs35l43]
+ 1056 hwservicemanager
+ 1057 [qcrypto_seq_res]
+ 1058 vndservicemanager /dev/vndbinder
+ 1059 [typec_manager_e]
+ 1060 [typec_manager_m]
+ 1062 [irq/94-arm-smmu-context-fault]
+ 1063 [irq/95-arm-smmu-context-fault]
+ 1064 [ipa_power_mgmt]
+ 1065 [transport_power]
+ 1066 [irq/96-arm-smmu-context-fault]
+ 1067 [irq/97-arm-smmu-context-fault]
+ 1068 [irq/98-arm-smmu-context-fault]
+ 1069 [irq/99-arm-smmu-context-fault]
+ 1070 [irq/100-arm-smmu-context-fault]
+ 1071 [page_recycle_st]
+ 1072 [compose-effects]
+ 1074 [psimon]
+ 1087 [irq/101-arm-smmu-context-fault]
+ 1089 [vib_workqueue]
+ 1091 [ipa_pm_activate]
+ 1093 [cvp-dsp-thread]
+ 1105 [rmnet_ctlwq]
+ 1106 [rmnet_llwq]
+ 1108 [irq/102-arm-smmu-context-fault]
+ 1132 [irq/103-arm-smmu-context-fault]
+ 1135 [irq/104-arm-smmu-context-fault]
+ 1136 qseecomd
+ 1137 [op_wait]
+ 1139 [irq/105-arm-smmu-context-fault]
+ 1140 [irq/106-arm-smmu-context-fault]
+ 1141 vendor.qti.hardware.qseecom@1.0-service
+ 1142 [op_send]
+ 1143 [ccic_irq_event]
+ 1144 [irq/107-arm-smmu-context-fault]
+ 1145 [pca9481_dc_wq]
+ 1146 [irq/280-pm8550ve-f-temp-alarm]
+ 1147 [irq/108-arm-smmu-context-fault]
+ 1148 [irq/281-pm8550vs-c-temp-alarm]
+ 1149 [irq/282-pm8550vs-d-temp-alarm]
+ 1150 [pass-through]
+ 1151 [mfc_workqueue]
+ 1152 [irq/412-wpd-det-irq]
+ 1153 [irq/414-wpd-pdrc-irq]
+ 1154 [irq/283-pm8550vs-e-temp-alarm]
+ 1155 [irq/284-pm8550vs-g-temp-alarm]
+ 1156 [kgsl-highprio-w]
+ 1157 [kgsl-workqueue]
+ 1158 [kgsl-lockless-w]
+ 1159 [samsung_mobile_]
+ 1160 [irq/415-cisd-ovp-power]
+ 1161 [irq/416-cisd-ovp-signal]
+ 1162 [irq/268-pm8550-temp-alarm]
+ 1163 [max77705_pd]
+ 1166 [irq/191-pwr_event_irq]
+ 1167 [irq/417-dp_hs_phy_irq]
+ 1168 [irq/418-dm_hs_phy_irq]
+ 1169 [irq/419-ss_phy_irq]
+ 1170 [irq/109-arm-smmu-context-fault]
+ 1171 [usb_bam_wq]
+ 1173 vold --blkid_context=u:r:blkid:s0 --blkid_untrusted_context=u:r:blkid_untrusted:s0 --fsck_context=u:r:fsck:s0 --fsck_untrusted_context=u:r:fsck_untrusted:s0
+ 1175 [jbd2/sda33-8]
+ 1176 [ext4-rsv-conver]
+ 1179 [jbd2/sda5-8]
+ 1180 [ext4-rsv-conver]
+ 1182 [jbd2/sda6-8]
+ 1183 [ext4-rsv-conver]
+ 1185 [jbd2/sda9-8]
+ 1186 [ext4-rsv-conver]
+ 1187 [jbd2/sda17-8]
+ 1189 [ext4-rsv-conver]
+ 1191 [kdmflush]
+ 1194 [irq/413-wpc-irq]
+ 1197 [jbd2/sda29-8]
+ 1198 [ext4-rsv-conver]
+ 1200 [jbd2/sda35-8]
+ 1201 [ext4-rsv-conver]
+ 1203 iod
+ 1206 qvirtmgr
+ 1234 qcrosvm --vm=cpusys_vm
+ 1264 [irq/45-arm-smmu-context-fault]
+ 1265 [kgsl-events]
+ 1266 [irq/43-arm-smmu-context-fault]
+ 1267 [irq/44-arm-smmu-context-fault]
+ 1268 [irq/46-arm-smmu-context-fault]
+ 1269 [irq/422-jig-irq]
+ 1271 [usb_notify]
+ 1272 [sec_input_irq_w]
+ 1273 [k_ipa_usb]
+ 1274 [irq/424-ISG6320]
+ 1275 [irq/110-arm-smmu-context-fault]
+ 1276 [ipa_usb_wq]
+ 1277 [byte-cntr]
+ 1278 [irq/111-arm-smmu-context-fault]
+ 1279 [max77705-charge]
+ 1281 [kgsl_devfreq_wq]
+ 1282 [kgsl_hwsched]
+ 1283 [ipa_interrupt_w]
+ 1284 [ipawq36]
+ 1285 [iparepwq36]
+ 1286 [irq/72-arm-smmu-context-fault]
+ 1287 [irq/112-arm-smmu-context-fault]
+ 1288 [ipawq127]
+ 1289 [iparepwq127]
+ 1290 [ipafreepagewq12]
+ 1291 [ipawq33]
+ 1292 [iparepwq33]
+ 1293 [ipawq32]
+ 1294 [iparepwq32]
+ 1295 [ipa_uc_holb_wq]
+ 1296 [clnt_req]
+ 1297 [dsi_post_cmd_tx]
+ 1298 [dsi_post_cmd_tx]
+ 1299 [drm_dp]
+ 1300 [cds_recovery_wo]
+ 1301 [wlan_logging_thread]
+ 1302 [irq/377-sec_epen_irq]
+ 1303 [irq/378-sec_epen_pdct]
+ 1307 [vrr_workqueue]
+ 1308 [irq/426-UB_CON_DET]
+ 1309 [panel_notify_wq]
+ 1310 [debug_tear_wq]
+ 1311 [sdm_dp_audio_no]
+ 1312 [hdcp_1x_1]
+ 1313 [hdcp_2x]
+ 1314 [dp_hdcp2p2]
+ 1315 [crtc_commit:174]
+ 1316 [crtc_event:174]
+ 1317 [crtc_commit:236]
+ 1318 [crtc_event:236]
+ 1319 [crtc_commit:245]
+ 1320 [crtc_event:245]
+ 1321 [crtc_commit:254]
+ 1322 [crtc_event:254]
+ 1323 [crtc_commit:263]
+ 1324 [crtc_event:263]
+ 1325 [crtc_commit:272]
+ 1326 [crtc_event:272]
+ 1327 [pp_event]
+ 1328 [card0-crtc0]
+ 1329 [card0-crtc1]
+ 1330 [card0-crtc2]
+ 1331 [card0-crtc3]
+ 1332 [card0-crtc4]
+ 1333 [card0-crtc5]
+ 1334 [irq/113-arm-smmu-context-fault]
+ 1335 [irq/114-arm-smmu-context-fault]
+ 1336 [irq/115-arm-smmu-context-fault]
+ 1337 [irq/116-arm-smmu-context-fault]
+ 1338 [cam-cpas]
+ 1339 [qcom,cam_virtua]
+ 1340 [rt-cdm0_0]
+ 1341 [rt-cdm0_1]
+ 1342 [rt-cdm0_2]
+ 1343 [rt-cdm0_3]
+ 1344 [rt-cdm1_0]
+ 1345 [rt-cdm1_1]
+ 1346 [rt-cdm1_2]
+ 1347 [rt-cdm1_3]
+ 1348 [rt-cdm2_0]
+ 1349 [rt-cdm2_1]
+ 1350 [rt-cdm2_2]
+ 1351 [rt-cdm2_3]
+ 1352 [rt-cdm3_0]
+ 1353 [rt-cdm3_1]
+ 1354 [rt-cdm3_2]
+ 1355 [rt-cdm3_3]
+ 1356 [rt-cdm4_0]
+ 1357 [rt-cdm4_1]
+ 1358 [rt-cdm4_2]
+ 1359 [rt-cdm4_3]
+ 1360 [cam_cci_wq]
+ 1361 [cam_cci_wq]
+ 1362 [cam_cci_wq]
+ 1363 [cam_cci_wq]
+ 1364 [cam_cci_wq]
+ 1365 [cam_cci_wq]
+ 1370 spdaemon
+ 1371 sec_nvm
+ 1375 android.system.suspend-service
+ 1382 keystore2 /data/misc/keystore
+ 1383 android.hardware.atrace@1.0-service
+ 1384 android.hardware.keymaster@4.0-strongbox-service-qti
+ 1385 android.hardware.security.keymint-service
+ 1388 vendor.samsung.hardware.security.engmode@1.0-service
+ 1390 vendor.samsung.hardware.security.fkeymaster-service
+ 1391 vendor.samsung.hardware.security.hdcp.wifidisplay-service
+ 1392 sscrpcd sensorspd
+ 1421 [irq/423-stm_ts]
+ 1429 [irq/375-cs40l26]
+ 1431 [f2fs_truncate_w]
+ 1432 [glink_spss]
+ 1433 [irq/432-glink-native-spss]
+ 1440 [f2fs_gc-254:70]
+ 1442 vendor.samsung.hardware.security.proca@2.0-service
+ 1443 vaultkeeperd
+ 1444 vendor.samsung.hardware.security.vaultkeeper@2.0-service
+ 1454 tombstoned
+ 1515 [kdmflush]
+ 1516 [kdmflush]
+ 1517 [kdmflush]
+ 1519 [kdmflush]
+ 1520 [kdmflush]
+ 1521 [kdmflush]
+ 1522 [kdmflush]
+ 1523 [kdmflush]
+ 1524 [kdmflush]
+ 1525 [kdmflush]
+ 1526 [kdmflush]
+ 1527 [kdmflush]
+ 1528 [kdmflush]
+ 1529 [kdmflush]
+ 1530 [kdmflush]
+ 1531 [kdmflush]
+ 1532 [kdmflush]
+ 1533 [kdmflush]
+ 1534 [kdmflush]
+ 1535 [kdmflush]
+ 1536 [kdmflush]
+ 1537 [kdmflush]
+ 1538 [kdmflush]
+ 1539 [kdmflush]
+ 1540 [kdmflush]
+ 1565 [kdmflush]
+ 1566 [kdmflush]
+ 1567 [kdmflush]
+ 1568 [kdmflush]
+ 1570 [kdmflush]
+ 1591 [kdmflush]
+ 1592 [kdmflush]
+ 1595 [kdmflush]
+ 1596 [kverityd]
+ 1604 [ext4-rsv-conver]
+ 1605 [kdmflush]
+ 1606 [kverityd]
+ 1607 [kverityd]
+ 1608 [ext4-rsv-conver]
+ 1609 [ext4-rsv-conver]
+ 1610 [kverityd]
+ 1611 [kverityd]
+ 1612 [kverityd]
+ 1614 [ext4-rsv-conver]
+ 1615 [ext4-rsv-conver]
+ 1616 [ext4-rsv-conver]
+ 1617 [kdmflush]
+ 1618 [kverityd]
+ 1619 [kverityd]
+ 1620 [ext4-rsv-conver]
+ 1621 [ext4-rsv-conver]
+ 1622 [kdmflush]
+ 1623 [kdmflush]
+ 1624 [kverityd]
+ 1625 [kdmflush]
+ 1626 [kdmflush]
+ 1627 [kdmflush]
+ 1628 [kdmflush]
+ 1629 [kdmflush]
+ 1630 [kdmflush]
+ 1631 [ext4-rsv-conver]
+ 1632 [kdmflush]
+ 1633 [kverityd]
+ 1634 [kverityd]
+ 1635 [kverityd]
+ 1636 [kverityd]
+ 1637 [kverityd]
+ 1638 [kverityd]
+ 1639 [kdmflush]
+ 1640 [kdmflush]
+ 1641 [kverityd]
+ 1642 [kdmflush]
+ 1643 [kverityd]
+ 1644 [kdmflush]
+ 1646 [ext4-rsv-conver]
+ 1647 [ext4-rsv-conver]
+ 1648 [ext4-rsv-conver]
+ 1649 [kdmflush]
+ 1650 [ext4-rsv-conver]
+ 1651 [ext4-rsv-conver]
+ 1652 [ext4-rsv-conver]
+ 1653 [ext4-rsv-conver]
+ 1654 [kverityd]
+ 1655 [kdmflush]
+ 1656 [ext4-rsv-conver]
+ 1657 [ext4-rsv-conver]
+ 1658 [kverityd]
+ 1659 [kverityd]
+ 1660 [kverityd]
+ 1661 [kverityd]
+ 1662 [kverityd]
+ 1663 [kverityd]
+ 1664 [ext4-rsv-conver]
+ 1665 [ext4-rsv-conver]
+ 1666 [ext4-rsv-conver]
+ 1667 [ext4-rsv-conver]
+ 1668 [ext4-rsv-conver]
+ 1669 [ext4-rsv-conver]
+ 1670 [ext4-rsv-conver]
+ 1671 [ext4-rsv-conver]
+ 1672 [ext4-rsv-conver]
+ 1673 [ext4-rsv-conver]
+ 1674 [ext4-rsv-conver]
+ 1675 [kverityd]
+ 1676 [ext4-rsv-conver]
+ 1677 [ext4-rsv-conver]
+ 1678 [ext4-rsv-conver]
+ 1679 [ext4-rsv-conver]
+ 1680 [ext4-rsv-conver]
+ 1681 [ext4-rsv-conver]
+ 1682 [kverityd]
+ 1683 [kverityd]
+ 1684 [ext4-rsv-conver]
+ 1685 [ext4-rsv-conver]
+ 1686 [kverityd]
+ 1687 [kverityd]
+ 1688 [ext4-rsv-conver]
+ 1689 [ext4-rsv-conver]
+ 1690 [kverityd]
+ 1691 [ext4-rsv-conver]
+ 1692 [ext4-rsv-conver]
+ 1693 [kverityd]
+ 1694 [ext4-rsv-conver]
+ 1695 [kverityd]
+ 1696 [ext4-rsv-conver]
+ 1697 [ext4-rsv-conver]
+ 1698 [ext4-rsv-conver]
+ 1699 [ext4-rsv-conver]
+ 1700 [ext4-rsv-conver]
+ 1701 [ext4-rsv-conver]
+ 1702 [ext4-rsv-conver]
+ 1703 [ext4-rsv-conver]
+ 1704 [ext4-rsv-conver]
+ 1705 [ext4-rsv-conver]
+ 1706 [ext4-rsv-conver]
+ 1776 ipacm
+ 1937 [kworker/0:2-events]
+ 2187 [at_usb0]
+ 2188 [at_usb1]
+ 2189 [at_usb2]
+ 2190 [qdss]
+ 2191 [qdss_mdm]
+ 2192 [qdss_sw]
+ 2215 cass
+ 2216 emservice
+ 2218 time_daemon
+ 2266 statsd
+ 2282 [kworker/4:0H-fsverity_read_queue]
+ 2283 [kworker/4:2H-fsverity_read_queue]
+ 2287 [kworker/0:1H-fsverity_read_queue]
+ 2317 ssgtzd
+ 2318 diag-router
+ 2320 android.hardware.gnss-aidl-service-qti
+ 2330 [glink_adsp]
+ 2331 android.hidl.allocator@1.0-service
+ 2333 qccsyshal@1.2-service
+ 2343 android.hardware.bluetooth@1.1-service-qti
+ 2344 android.hardware.camera.provider@2.7-external-service
+ 2345 android.hardware.drm-service.clearkey
+ 2346 android.hardware.drm-service.widevine
+ 2347 android.hardware.gatekeeper@1.0-service
+ 2349 android.hardware.secure_element@1.2-service
+ 2350 [glink_cdsp]
+ 2366 android.hardware.sensors-service.multihal
+ 2367 android.hardware.usb@1.3-service.coral
+ 2389 android.hardware.wifi@1.0-service
+ 2394 vendor.samsung.hardware.biometrics.face-service
+ 2411 hermesd /data/vendor/gatekeeper
+ 2412 vendor.samsung.hardware.hyper-service
+ 2415 vendor.samsung.hardware.light-service
+ 2422 vendor.qti.hardware.memtrack-service
+ 2423 android.hardware.power.samsung-service
+ 2424 [irq/429-glink-native-cdsp]
+ 2425 [qrtr_rx]
+ 2426 samsung.software.media.c2@1.0-service
+ 2430 vendor.samsung.hardware.soter-service
+ 2431 vendor.qti.hardware.capabilityconfigstore@1.0-service
+ 2432 vendor.qti.hardware.display.allocator-service
+ 2433 vendor.qti.hardware.display.composer-service
+ 2438 dspservice
+ 2444 vendor.qti.hardware.perf-hal-service
+ 2447 vendor.qti.hardware.trustedui@1.0-service-qti
+ 2448 media.hwcodec /vendor.qti.media.c2@1.0-service
+ 2449 vendor.samsung.hardware.camera.provider-service_64
+ 2451 vendor.samsung.hardware.health-service
+ 2454 vendor.samsung.hardware.security.drk@2.0-service
+ 2455 vendor.samsung.hardware.security.hermes-service
+ 2456 vendor.samsung.hardware.sysinput@1.3-service
+ 2457 vendor.samsung.hardware.thermal@1.0-service
+ 2458 vendor.samsung.hardware.uwb@1.0-service
+ 2459 vendor.samsung.hardware.vibrator-service
+ 2460 vendor.samsung.hardware.wifi@2.0-service
+ 2464 pd-mapper
+ 2465 pm-service
+ 2469 factory.ssc
+ 2471 credstore /data/misc/credstore
+ 2473 gpuservice
+ 2474 heatmap
+ 2476 perfmond
+ 2499 rmt_storage
+ 2500 tftp_server
+ 2501 [irq/420-dwc3]
+ 2506 [gmu_f2h]
+ 2526 dsms
+ 2530 com.google.android.apps.turbo
+ 2568 qwesd
+ 2576 pm-proxy
+ 2592 [kworker/u16:2-adb]
+ 2600 [glink_modem]
+ 2657 ewlogd
+ 2703 traced_probes
+ 2714 traced
+ 2757 [irq/430-glink-native-adsp]
+ 2758 [qrtr_rx]
+ 2768 [pdr_notifier_wq]
+ 2804 [irq/117-arm-smmu-context-fault]
+ 2818 [irq/425-esd_recovery]
+ 2819 shsusrd 0x22819000 0x0A
+ 2825 cnss_dumpcollector
+ 2826 ss_conn_daemon2
+ 2827 qcom-system-daemon
+ 2833 cnss_diag -q -f -t HELIUM
+ 2834 cameraserver
+ 2835 fabric_crypto /data/misc/fabric_crypto
+ 2837 imsd
+ 2843 incidentd
+ 2854 smdexe
+ 2859 ddexe
+ 2863 connfwexe
+ 2864 installd
+ 2865 media.extractor aextractor
+ 2866 media.metrics diametrics
+ 2868 mediaserver32
+ 2874 spqr_service
+ 2875 storaged
+ 2879 perfservice
+ 2882 wificond
+ 2883 media.codec hw/android.hardware.media.omx@1.0-service
+ 2885 ipacm-diag
+ 2891 qms
+ 2896 adsprpcd
+ 2897 cdsprpcd
+ 2904 media.swcodec oid.media.swcodec/bin/mediaswcodec
+ 2919 cnss-daemon -n -l
+ 2924 loc_launcher
+ 2928 ATFWD-daemon
+ 2939 gatekeeperd /data/misc/gatekeeper
+ 2961 lowi-server
+ 2965 xtra-daemon
+ 3011 qcc-vendor
+ 3016 trusteduilistener
+ 3023 vendor.samsung.hardware.ifaa-service
+ 3066 com.reddit.frontpage
+ 3111 adbd --root_seclabel=u:r:su:s0 --tim_seclabel=u:r:adbd_tradeinmode:s0
+ 3164 adpl
+ 3856 [kworker/2:2-pm]
+ 3909 [irq/431-glink-native-modem]
+ 3916 [qrtr_rx]
+ 4249 [ipawq34]
+ 4250 [iparepwq34]
+ 4251 [ipawq104]
+ 4252 [iparepwq104]
+ 4253 [ipawq120]
+ 4254 [iparepwq120]
+ 4255 [ipawq95]
+ 4256 [iparepwq95]
+ 4257 [ipafreepagewq95]
+ 4258 [ipawq35]
+ 4259 [iparepwq35]
+ 4260 [ipawq105]
+ 4261 [iparepwq105]
+ 4262 [ipafreepagewq10]
+ 4263 [ipawq121]
+ 4264 [iparepwq121]
+ 4265 [ipafreepagewq12]
+ 4577 [irq/380-bhi]
+ 4580 [qrtr_rx]
+ 4588 [scheduler_thread]
+ 4589 [dp_rx_thread_0]
+ 4590 [dp_rx_thread_1]
+ 4591 [dp_rx_thread_2]
+ 4592 [dp_rx_thread_3]
+ 4707 vendor.samsung.hardware.tlc.kg-service
+ 5167 org.mozilla.firefox:crashhelper_disable_art_image_
+ 5538 nxp.android.hardware.nfc@1.2-service
+ 5563 com.google.android.apps.chromecast.app
+ 5586 [f2fs_ckpt-254:70]
+ 5587 [f2fs_discard-254:70]
+ 5637 com.google.android.apps.tasks
+ 5803 qcrosvm --disk=/vendor/vm-system/trustedvm/system.img,label=10,rw=false --vm=trustedvm
+ 5830 [vl53l8_irq_work]
+ 5835 [irq/434-range_sensor]
+ 5865 pageboostd
+ 5886 perfsdkserver
+ 5891 qspmsvc
+ 5953 [zram0_wbd]
+ 6359 [qrtr_rx]
+ 6362 [irq/438-gh_dbl_rx_4]
+ 6363 [irq/451-gh_dbl_rx_3]
+ 6364 [irq/452-gh_dbl_rx_7]
+ 6365 [vm45_vcpu_wq]
+ 6659 vendor.samsung.hardware.authfw@1.0-service
+ 6834 flar2.devcheck
+ 7450 com.samsung.android.ce
+ 7461 com.tencent.mm
+ 8954 com.samsung.android.calendar
+ 8996 com.android.providers.calendar
+ 8999 com.samsung.android.app.reminder
+ 9264 com.google.android.apps.magazines
+ 9296 com.google.android.keep
+ 9351 com.samsung.android.scloud
+ 9421 pk-3feaa08afeaf-li.songe.gkd:priv-server
+ 9478 com.samsung.cmh
+ 9491 com.samsung.android.app.contacts
+ 9591 com.android.settings
+ 9634 com.samsung.android.app.omcagent
+ 9707 com.sec.android.app.samsungapps
+ 9760 com.google.android.apps.tachyon
+ 9798 [kworker/1:2-events]
+ 9820 com.google.android.partnersetup
+10047 [kworker/0:3-five_wq]
+10128 com.samsung.android.da.daagent
+10636 [kworker/5:1-events]
+10907 com.tencent.mm
+11011 [kworker/6:0-events]
+11209 com.ss.android.lark:sandboxed_process1
+11309 [kworker/0:1-pm]
+11311 [kworker/u17:3-kgsl-events]
+11783 vendor.samsung.hardware.tlc.blockchain@1.0-service
+11963 com.google.android.apps.messaging
+12010 com.samsung.android.mobileservice
+12636 [kworker/5:0H-kblockd]
+12637 [kworker/5:1H-fsverity_read_queue]
+12650 [kworker/3:3H-kblockd]
+12651 [kworker/3:5H-kblockd]
+12652 [kworker/3:6H-kblockd]
+12661 com.google.android.apps.subscriptions.red
+12704 jp.pxv.android
+12796 li.songe.gkd
+12890 com.google.android.webview:sandboxed_process0:org.chromium.content.app.SandboxedProcessService0:0
+12929 com.samsung.android.themestore
+12983 com.osp.app.signin
+13081 com.eg.android.AlipayGphone:push
+13269 com.sec.android.app.sbrowser
+13818 [kworker/1:0-events]
+13853 com.google.android.apps.walletnfcrel
+14431 com.tencent.mm:push
+14664 com.tencent.mm:push
+14667 [kworker/0:0H-fsverity_read_queue]
+14710 com.tencent.soter.soterserver
+15038 com.samsung.mediasearch
+15284 [kworker/4:1-events]
+15681 com.google.android.as.oss
+15759 [kworker/6:1H-fsverity_read_queue]
+15900 com.samsung.android.mdecservice
+15970 [kworker/7:1H-kblockd]
+16092 android.process.media
+16138 com.google.android.rkpdapp
+16156 com.google.android.contacts
+16196 com.google.android.webview:webview_service
+16233 com.samsung.faceservice
+16271 com.samsung.mfcontents
+16324 com.google.android.webview:sandboxed_process0:org.chromium.content.app.SandboxedProcessService0:0
+16525 [kworker/3:0-events]
+16551 [kworker/5:4H-kblockd]
+16745 com.samsung.drmboost
+17021 secaudiohalaidl
+17022 android.hardware.audio.service_64
+17026 multiclientd -s 2
+17027 rild
+17210 [kworker/3:4H-fsverity_read_queue]
+17216 zn-daemon
+17314 [wda_wq]
+17320 [kworker/7:2-events]
+17416 netd
+17417 surfaceflinger
+17418 audioserver
+17419 zygote64
+17421 zygote_next --name zygote_next --species android-native-app --log-level INFO --arg-buf-padding xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+17423 zygote
+17442 sh /data/adb/modules/oh_my_keymint/daemon
+17444 sh /data/adb/modules/zygisk_lsposed/daemon --force
+17457 busybox sh /data/adb/modules/tricky_store/service.sh
+17460 TrickyStore
+17484 busybox sh /data/adb/modules/teesim/service.sh
+17490 teesim
+17493 TrickyStore
+17544 lspd
+17564 ip6tables-restore --noflush -w -v
+17733 sh /data/adb/modules/oh_my_keymint/daemon-injector
+17743 vendor.samsung.hardware.biometrics.fingerprint-service
+17764 zn-nsdaemon-zygote_secondary
+17785 zn-nsdaemon-zygote
+17789 system_server
+17796 zn-zygisk-companion64 zygisk_lsposed
+18100 vendor.samsung.hardware.tlc.payment@1.0-service
+18191 zn-companion64 zygisk_lsposed:arm64-v8a.so
+18639 iptables-restore --noflush -w -v
+18691 wpa_supplicant -O/data/vendor/wifi/wpa/sockets -dd -g@android:wpa_wlan0
+18790 com.android.phone
+18872 webview_zygote
+18879 com.samsung.android.wallpaper.live
+18899 com.android.bluetooth
+18911 com.android.networkstack.process
+18914 .qtidataservices
+18918 .qms
+18922 com.sec.sve
+18929 com.android.nfc
+18937 com.sec.imsservice
+18943 com.android.se
+18950 com.android.systemui
+18957 com.qti.qcc
+19152 com.samsung.android.knox.containercore
+19182 [kworker/u16:3-memlat_wq]
+19546 [kworker/5:0-events]
+19562 com.samsung.android.networkdiagnostic
+19686 com.samsung.android.dqagent
+20286 com.tencent.mobileqq:MSF
+20361 com.android.settings
+20386 [kworker/2:1H-kblockd]
+20507 com.samsung.android.app.telephonyui
+20526 com.google.android.ext.services
+20537 com.android.proxyhandler
+20731 com.sec.epdg
+20752 thermal-engine-v2
+21009 com.sec.android.app.launcher
+21080 com.samsung.android.spay
+21212 [kworker/4:0-mm_percpu_wq]
+21273 com.google.android.googlequicksearchbox:interactor
+21274 [kworker/7:4H-kverityd]
+21353 com.google.android.apps.messaging:rcs
+21385 com.google.android.providers.media.module
+21453 [kworker/u16:0-ufs_clkscaling_0]
+21469 com.samsung.android.game.honeyplayplus
+21709 com.sec.android.llmpolicy
+21721 com.qualcomm.qti.services.systemhelper:systemhelper_service
+21729 com.samsung.android.easysetup:IcControlService
+21738 com.sec.android.diagmonagent
+21746 com.sec.android.sdhms
+21768 com.qualcomm.location
+21791 com.samsung.android.smartsuggestions
+21814 com.google.android.as
+21830 com.google.android.cellbroadcastreceiver
+21849 com.google.android.inputmethod.latin
+21862 com.samsung.android.smartsuggestions:search
+21883 com.google.android.gms
+22155 com.samsung.android.mcfds
+22177 perfetto --background --config - --dropbox perfetto --alert-id -5673806528846355475 --config-id 175713051 --config-uid 10261 --subscription-id -2212164971619241247
+22394 [kworker/u17:2-hal_register_write_wq]
+22439 [kworker/u16:4-kgsl-lockless-work]
+22491 android.process.acore
+22563 com.google.android.googlequicksearchbox:search
+22605 com.google.android.googlequicksearchbox:googleapp
+22715 [kworker/5:2-mm_percpu_wq]
+22851 [kworker/4:1H-fsverity_read_queue]
+22854 [kworker/4:3H-kblockd]
+22984 com.samsung.android.server.wifi.mobilewips
+23191 com.samsung.android.game.gamehome:notification
+23727 com.sec.spp.push
+23775 com.google.android.googlequicksearchbox:trusted_disable_art_image_:com.google.android.apps.gsa.hot
+23861 com.samsung.android.multistar
+23871 com.skms.android.agent:remote
+23916 com.samsung.android.displayassistant
+23944 com.samsung.android.app.routines
+24131 com.google.android.gms
+24231 com.sec.location.nsflp2
+24495 com.samsung.android.game.gos
+24544 [kworker/0:2H-kblockd]
+24671 com.google.android.gms.unstable
+24683 zn-zygisk-companion64 playintegrityfix
+24798 [kworker/7:0-events]
+24817 [kworker/2:0-five_wq]
+24925 com.samsung.android.providers.media
+25378 com.samsung.android.biometrics.app.setting
+25414 com.samsung.android.mcf.autohotspot
+25486 [kworker/7:0H-fsverity_read_queue]
+25494 com.samsung.android.lool
+25499 [kworker/7:2H-kverityd]
+25679 com.samsung.android.carkey
+25866 [kworker/u16:5-blk_sec_common]
+25876 com.samsung.android.service.aircommand
+25948 com.samsung.android.mdx.kit
+26025 com.samsung.android.intellivoiceservice
+26033 com.ss.android.lark
+26034 com.google.android.gms.unstable
+26393 com.samsung.android.fmm
+26415 com.android.chrome
+26457 com.microsoft.appmanager
+26486 com.samsung.android.mcfserver
+26934 [kworker/u17:0-qmi_msg_handler]
+27218 com.samsung.android.app.notes
+27247 com.sec.android.gallery3d
+27286 com.sec.android.app.voicenote
+27311 com.samsung.android.callassistant
+27398 com.samsung.android.agent.storage
+27791 com.google.android.apps.carrier.carrierwifi
+27846 [kworker/3:2-events]
+27868 com.samsung.android.app.aodservice
+28122 [kworker/7:1-sock_diag_events]
+28134 [kworker/u16:6-blk_sec_common]
+28138 [kworker/u16:7-blk_sec_common]
+28140 com.samsung.android.privateaccesstokens
+28166 [kworker/u17:4-hal_register_write_wq]
+28170 com.samsung.android.vtcamerasettings
+28221 com.samsung.android.dkey
+28264 [kworker/u17:1-kgsl-events]
+28433 com.google.android.apps.bard
+28619 shizuku_server
+28644 shizuku_server
+28668 [kworker/3:1-events]
+28733 [kworker/6:2-five_wq]
+28756 [kworker/2:1-five_wq]
+29171 [dio/dm-70]
+29268 [kworker/6:0H-kblockd]
+29394 [kworker/6:2H-kblockd]
+29395 [kworker/6:3H-kblockd]
+29396 [kworker/4:4H]
+29567 [kworker/6:1-dio/dm-70]
+29691 com.samsung.android.app.galaxyregistry
+29730 [kworker/0:3H-kblockd]
+29731 [kworker/0:4H-kblockd]
+29797 com.samsung.android.oneconnect:BeaconManagerControlService
+29840 kumiho.decoder ihodecoder
+29845 [kworker/3:7H-kblockd]
+29972 com.google.android.apps.photos
+29984 sh /data/adb/modules/oh_my_keymint/daemon
+29998 busybox sh /data/adb/modules/tricky_store/service.sh
+30007 keymint
+30027 busybox sh /data/adb/modules/teesim/service.sh
+30030 teesim
+30035 keymint
+30276 sh /data/adb/modules/oh_my_keymint/daemon-injector
+30416 [kworker/1:1-five_wq]
+30669 ps -A -o PID,ARGS
+30712 com.tencent.mobileqq
+30955 com.sec.android.daemonapp
+31020 com.android.settings.intelligence
+31046 [kworker/u16:1-memlat_wq]
+31294 com.google.android.gm
+31355 me.weishu.kernelsu
+31426 sh
+31453 sh
+31481 com.samsung.android.beaconmanager
+31584 [kworker/6:12H-fsverity_read_queue]
+31595 [kworker/4:2-events]
+31782 com.android.vending
+31886 com.facebook.orca
+32237 com.google.android.youtube
+32460 [kworker/3:1H-fsverity_read_queue]
+32461 [kworker/3:2H-fsverity_read_queue]
+32486 com.ss.android.lark:wschannel
+32554 com.samsung.android.privacydashboard
+32721 com.sec.android.provider.badge
+32749 com.sec.android.provider.badge
+32764 com.android.systemui:edgelighting

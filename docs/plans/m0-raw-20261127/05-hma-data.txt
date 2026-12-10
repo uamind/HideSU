@@ -1,0 +1,39 @@
+===config.json===
+{"configVersion":1,"detailLog":false,"errorOnlyLog":false,"maxLogSize":1048576,"forceMountData":false,"disableActivityLaunchProtection":false,"altAppDataIsolation":false,"altVoldAppDataIsolation":false,"skipSystemAppDataIsolation":false,"defaultConfig":null,"ignoredPackagesForPresets":[],"templates":{"黑名单":{"isWhitelist":false,"appList":["xzr.hkf","org.frknkrc44.hma_oss"]},"白名单":{"isWhitelist":true,"appList":[]}},"settingsTemplates":{},"disabledHooks":[],"scope":{}}
+
+===status.json===
+{"workMode":1,"managerUid":10349}
+===runtime.log===
+[ INFO] <11-27 14:22:06> (HMA-Service) Data dir: /data/misc/hide_my_applist_nfyyfmewzbmaotym
+[ INFO] <11-27 14:22:06> (HMA-Service) Filter count file not found
+[ INFO] <11-27 14:22:06> (HMA-Service) Config file not found
+[ INFO] <11-27 14:22:06> (ServiceUtils) The manager app signature is verified successfully, uid: 10349
+[ INFO] <11-27 14:22:06> (PmsHookTarget34) Load hook
+[ INFO] <11-27 14:22:06> (InstallerHookTarget34) Load hook
+[ INFO] <11-27 14:22:06> (ActivityHook) Load hook
+[ INFO] <11-27 14:22:06> (BroadcastHook) Load hook
+[ INFO] <11-27 14:22:06> (PmsPackageEventsHook) Load hook
+[ INFO] <11-27 14:22:06> (UsageStatsHook) Load hook
+[ INFO] <11-27 14:22:06> (HMA-Service) Hooks installed
+[ INFO] <11-27 14:22:06> (HMA-Service) Reloading presets over cache
+[ INFO] <11-27 14:22:06> (HMA-Service) All presets are loaded
+[ INFO] <11-27 14:22:06> (HMA-Service) HMA service initialized in mode 1
+[ INFO] <11-27 14:22:06> (SystemServerHook) User service started
+[ INFO] <11-27 14:22:14> (HMA-UserService) Send binder to app
+[ INFO] <11-27 14:22:48> (HMA-UserService) Send binder to app
+===old.log===
+[ INFO] <11-27 14:21:55> (HMA-Service) Data dir: /data/misc/hide_my_applist_nfyyfmewzbmaotym
+[ INFO] <11-27 14:21:55> (HMA-Service) Filter count file not found
+[ INFO] <11-27 14:21:55> (HMA-Service) Config file not found
+[ INFO] <11-27 14:21:55> (ServiceUtils) The manager app signature is verified successfully, uid: 10349
+[ INFO] <11-27 14:21:55> (PmsHookTarget34) Load hook
+[ INFO] <11-27 14:21:55> (InstallerHookTarget34) Load hook
+[ INFO] <11-27 14:21:55> (ActivityHook) Load hook
+[ INFO] <11-27 14:21:55> (BroadcastHook) Load hook
+[ INFO] <11-27 14:21:55> (PmsPackageEventsHook) Load hook
+[ INFO] <11-27 14:21:55> (UsageStatsHook) Load hook
+[ INFO] <11-27 14:21:55> (HMA-Service) Hooks installed
+[ INFO] <11-27 14:21:55> (HMA-Service) Reloading presets from scratch
+[ INFO] <11-27 14:22:01> (HMA-Service) All presets are loaded
+[ INFO] <11-27 14:22:01> (HMA-Service) HMA service initialized in mode 1
+[ INFO] <11-27 14:22:01> (SystemServerHook) User service started

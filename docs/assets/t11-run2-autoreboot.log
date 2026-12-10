@@ -1,0 +1,17 @@
+阶段流水线: S0 -> S5 (dry_run=0, B1 全自动重启)
+---- 执行 S0 ----
+grep: bad regex '^\S+ \[(info|warn)\]|^\{': trailing backslash (\)
+   => S0 done
+---- 执行 S1 ----
+grep: bad regex '^\S+ \[(info|warn)\]|^\{': trailing backslash (\)
+   => S1 done
+---- 执行 S2 ----
+grep: bad regex '^\S+ \[(info|warn)\]|^\{': trailing backslash (\)
+   => S2 reboot_required
+  需要重启（第 1 / 5 次）：soft:/data/adb/ksu/bin/ksud soft-reboot
+2026-11-27 10:29:00 [info] 重启: 起点 soft / 降级链 soft>full>force / 单档等待 10 秒
+2026-11-27 10:29:01 [info] 重启: [1] soft -> /data/adb/ksu/bin/ksud soft-reboot
+2026-11-27 10:29:01 [info] 重启: soft 已下发，等待生效 (<= 10 秒)
+2026-11-27 10:29:01 [info] 重启: soft 已生效 (steps=soft)
+2026-11-27 10:29:01 [info] 重启协调: 已下发重启，开机后由 service.sh 续跑 S2
+阶段流水线结束: 当前 S1 / 下一阶段 S2 / 重启已用 1/5

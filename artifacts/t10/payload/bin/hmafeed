@@ -1,0 +1,1160 @@
+#!/system/bin/sh
+###############################################################################
+# HideSU · HMA 配置注入器（v3.0）
+#
+# 两个写入通道（计划书 docs/plans/16 §4.2 / §4.3）：
+#   apply   黑名单：templates.黑名单.appList ← 管理器包名 + root/hook 痕迹包
+#   scope   作用域：scope.<包名>            ← 检测器 / 目标包条目
+#
+# 写入纪律（两个通道共用）：
+#   1) 写入前留整份配置备份 config.json.hidesu-bak（revert 用，已有则不覆盖）
+#      以及「本次操作前」快照 config.json.hidesu-pre（校验失败自动回滚用）
+#   2) 写入后做 JSON 合法性校验：有 jq 用 jq empty，没有则用内置 awk 校验器
+#   3) 校验失败 → 用 .hidesu-pre 逐字节还原并返回非 0，不留半截配置
+#   4) scope 条目模板双档（t16）：
+#        · config/hma_scope.tmpl          标准档（applyTemplates=["黑名单"]，普通 app 用）
+#        · config/hma_scope_detector.tmpl 强化档（useWhitelist:true + hideInstallationSource
+#          + hideSystemInstallationSource + invertActivityLaunchProtection，给要骗过的
+#          检测器/目标 app 用；scope 注入默认走这一档）
+#      **applyPresets / applySettingsPresets 必须非空**：root_apps/sus_apps/xposed/detector_apps
+#      是 HMA 内置的包可见性过滤组，v3.0.0 把它们置空是「风险应用」隐藏失效的根因
+#      （YG 真机配置实证：configVersion 93 + 每条 scope 带 6 组预设，见 .revef/hma/）
+#   5) 写完统一 chown system:system + chmod 600
+#
+# 回滚：hmafeed revert      还原整份 config.json.hidesu-bak
+#
+# 环境变量（便于离线/沙箱验证，真机默认值不变）：
+#   HMA_GLOB       配置目录 glob（默认 /data/misc/hide_my_applist_*）
+#   HMA_DIR        直接指定配置目录（优先于 HMA_GLOB）
+#   HMA_TMPL       scope 条目模板路径
+#   HMA_DETECTORS  检测器包名清单（空格分隔）
+#   HMA_PKG        HMA-OSS 应用包名（默认自动探测 org.frknkrc44.hma_oss）
+#   HMA_SEED       最小骨架模板路径（默认 config/hma_seed.json）
+#   HMA_SEED_WAIT  写骨架后等 HMA 加载的秒数（默认 3）
+#   HMA_LAUNCH_TIMEOUT  等配置目录/配置出现的超时秒数（默认 30）
+#   HMA_ANCHOR_TIMEOUT  prepare 双锚点（svc 目录+app 进程）等待预算秒数（默认 90，PB-03 方案 C）
+#   HMA_FIRST_WRITE_TIMEOUT  等 app 首次配置落盘的预算秒数（默认 90，M0 发现 B）
+#   HMA_POLL_INTERVAL   轮询间隔秒数（默认 2；沙箱测试可调小）
+#   HMA_PERSIST_DELAY   注入后持久校验的复查前延迟秒数（默认 3；0=立即查）
+#   HMA_APP_UP=1        沙箱钩子：跳过 pidof 探测直接视为 app 进程已就绪
+#
+# PB-03 方案 C（M0 取证 2026-11-27 修订）——config.json 由 app 在「首次配置迁移」时才落盘
+# （实测 14:22:48，晚于 v3.0.0 的 S3 30s 窗口），因此锚点不能只看 config.json：
+#   prepare  锚点序列：① HMA-Service（zygisk 端）初始化完成 = 配置目录已建；
+#            ② manager app binder/进程就绪（pidof）；两者就绪 → ③ 写最小骨架（root 直接写
+#            即成功锚点，不等 app 落盘）→ force-stop+start 重载 → ④ 等 app 首写（发现 B：
+#            注入必须发生在 app 首次迁移落盘之后，否则注入被整份覆写丢失）→ 输出配置就绪。
+#   apply    ensure 出 config 后若内容仍是骨架原文，同样先等首写再注入（覆盖 S5/L6 与常规链）。
+#   persist  注入后 3s 复查注入项仍在（黑名单 ⊇ 注入源 / scope ⊇ 检测器+目标），供 S3 与 --force 用。
+#   apply --force  补配全链：apply → scope → persist（丢失自动受控重放一次），WebUI「补配」按钮入口。
+#   revert   还原 .hidesu-bak 后可用 apply --force 受控重放（未定项 1 收口路径）。
+#   --dry-run 一律不写文件、不启动应用。
+###############################################################################
+set -u
+
+MODDIR=${0%/*}
+MODDIR=${MODDIR%/bin}
+[ -f "$MODDIR/config/hma_scope.tmpl" ] || MODDIR="${HMA_MODDIR:-/data/adb/modules/hidesu_oneshot}"
+for _hslib in "$MODDIR/bin/lib.sh" /data/adb/modules/hidesu_oneshot/bin/lib.sh; do
+  [ -f "$_hslib" ] && { . "$_hslib"; break; }
+done
+
+HMA_GLOB="${HMA_GLOB:-/data/misc/hide_my_applist_*}"
+BAK=".hidesu-bak"     # 整份配置备份（revert 用）
+PRE=".hidesu-pre"     # 单次操作前快照（自动回滚用）
+HMA_DETECTORS="${HMA_DETECTORS:-com.chunqiunativecheck com.zhenxi.hunter com.reveny.nativecheck icu.nullptr.applistdetector}"
+
+# ---------------------------------------------------------------- 定位配置
+hma_dir() {
+  if [ -n "${HMA_DIR:-}" ]; then
+    [ -d "$HMA_DIR" ] && [ -f "$HMA_DIR/config.json" ] && { printf '%s' "$HMA_DIR"; return 0; }
+    return 1
+  fi
+  for d in $HMA_GLOB; do
+    [ -d "$d" ] || continue
+    [ -f "$d/config.json" ] || continue
+    printf '%s' "$d"
+    return 0
+  done
+  return 1
+}
+
+hma_cfg() { _d=$(hma_dir) || return 1; printf '%s/config.json' "$_d"; }
+
+# 目录存在但 config.json 还没生成（HMA 首次运行未完成）时也能定位到目录
+hma_dir_any() {
+  if [ -n "${HMA_DIR:-}" ]; then [ -d "$HMA_DIR" ] && { printf '%s' "$HMA_DIR"; return 0; }; return 1; fi
+  for d in $HMA_GLOB; do [ -d "$d" ] && { printf '%s' "$d"; return 0; }; done
+  return 1
+}
+
+# HMA-OSS 的应用包名（真机实测 org.frknkrc44.hma_oss）
+hma_pkg() {
+  [ -n "${HMA_PKG:-}" ] && { printf '%s' "$HMA_PKG"; return 0; }
+  for _p in org.frknkrc44.hma_oss com.tsng.hidemyapplist io.github.hmaoss; do
+    pm list packages 2>/dev/null | grep -qx "package:$_p" && { printf '%s' "$_p"; return 0; }
+  done
+  _p=$(pm list packages 2>/dev/null | sed 's/^package://' | grep -iE 'hma.?oss|hidemyapplist|hide_my_applist' | head -1)
+  [ -n "$_p" ] && { printf '%s' "$_p"; return 0; }
+  return 1
+}
+
+# 拉起 HMA-OSS：resolve-activity + am start，退化为 monkey
+hma_launch() {
+  _p=$(hma_pkg) || { echo "HMA 应用未安装：pm 里找不到 HMA-OSS 包名（可用 HMA_PKG=包名 指定）" >&2; return 1; }
+  _act=""
+  if command -v cmd >/dev/null 2>&1; then
+    _act=$(cmd package resolve-activity --brief "$_p" 2>/dev/null | tail -1)
+  fi
+  case "$_act" in
+    */*) am start -n "$_act" >/dev/null 2>&1 && return 0 ;;
+  esac
+  command -v monkey >/dev/null 2>&1 && monkey -p "$_p" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1 && return 0
+  am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$_p/.MainActivity" >/dev/null 2>&1 && return 0
+  return 1
+}
+
+# 等 config.json 出现（最长 $1 秒，默认 HMA_LAUNCH_TIMEOUT=30）
+hma_wait_cfg() {
+  _w="${1:-${HMA_LAUNCH_TIMEOUT:-30}}"
+  _i=0
+  while [ "$_i" -lt "$_w" ]; do
+    _c=$(hma_cfg) && { printf '%s' "$_c"; return 0; }
+    sleep 1
+    _i=$((_i+1))
+  done
+  return 1
+}
+
+# 等 HMA 配置目录出现（HMA 首次运行才建 /data/misc/hide_my_applist_*）
+hma_wait_dir() {
+  _w="${1:-${HMA_LAUNCH_TIMEOUT:-30}}"
+  _i=0
+  while [ "$_i" -lt "$_w" ]; do
+    _d=$(hma_dir_any) && { printf '%s' "$_d"; return 0; }
+    sleep 1
+    _i=$((_i+1))
+  done
+  return 1
+}
+
+# ---------------- PB-03 方案 C：锚点 / 首写 / 持久性 ----------------
+hma_poll_iv() { # 轮询间隔（秒，>=1；沙箱可调小加速测试）
+  _v="${HMA_POLL_INTERVAL:-2}"
+  case "$_v" in ''|*[!0-9]*) _v=2 ;; esac
+  [ "$_v" -ge 1 ] || _v=1
+  printf '%s' "$_v"
+}
+
+# 锚点①：HMA-Service（zygisk 端）初始化完成 —— service 首次 init 即建配置目录
+# （M0 实测 14:21:55「Data dir 已建」；runtime.log 行格式随版本漂移，目录存在性为稳定信号）
+hma_svc_ready() { hma_dir_any >/dev/null 2>&1; }
+
+# 锚点②：manager app binder/进程就绪（pidof；沙箱可 HMA_APP_UP=1 直接放行）
+hma_app_up() { # PKG
+  [ "${HMA_APP_UP:-}" = "1" ] && return 0
+  [ -n "$1" ] || return 1
+  pidof "$1" >/dev/null 2>&1
+}
+
+# 双锚点等待：先拉起 app 加速锚点②，再轮询「svc 目录 + app 进程」同时就绪
+hma_wait_anchors() { # PKG BUDGET_SECONDS
+  _p="$1"; _w="${2:-${HMA_ANCHOR_TIMEOUT:-90}}"
+  _iv=$(hma_poll_iv)
+  [ -n "$_p" ] && hma_launch >/dev/null 2>&1
+  _n=$(( (_w + _iv - 1) / _iv )); [ "$_n" -ge 1 ] || _n=1
+  _i=0
+  while [ "$_i" -lt "$_n" ]; do
+    hma_svc_ready && hma_app_up "$_p" && return 0
+    sleep "$_iv"
+    _i=$((_i+1))
+  done
+  hma_svc_ready && hma_app_up "$_p"
+}
+
+hma_stat_mtime() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null; }
+
+# 配置签名：size:mtime（app 迁移落盘必然改变其一；骨架与 app 默认模板字节数不同）
+hma_cfg_sig() { _f="$1"; [ -f "$_f" ] || return 1; printf '%s:%s' "$(wc -c < "$_f" 2>/dev/null | tr -d ' ')" "$(hma_stat_mtime "$_f")"; }
+
+# config.json 是否仍是我们的骨架原文（三态②）：是 → 注入前必须等 app 首写（发现 B）
+hma_cfg_is_seed() {
+  _c=$(hma_cfg) || return 1
+  _s=$(hma_seed_file) || return 1
+  _a=$(tr -d '\n\r' < "$_c" 2>/dev/null)
+  _b=$(tr -d '\n\r' < "$_s" 2>/dev/null)
+  [ -n "$_a" ] && [ "$_a" = "$_b" ]
+}
+
+# 等 HMA app 首次配置落盘（发现 B 修复核心）：轮询签名变化；
+# 期间 config.json 被删除再出现也计为已首写（app 重写流程可能是先删后写）
+hma_wait_first_write() { # SEED_SIG BUDGET_SECONDS -> 0=已首写 1=超时
+  _sig="$1"; _w="${2:-${HMA_FIRST_WRITE_TIMEOUT:-90}}"
+  _c=$(hma_cfg) || return 1
+  _iv=$(hma_poll_iv)
+  _n=$(( (_w + _iv - 1) / _iv )); [ "$_n" -ge 1 ] || _n=1
+  _gone=0; _i=0
+  while [ "$_i" -lt "$_n" ]; do
+    if [ ! -f "$_c" ]; then
+      _gone=1
+    else
+      _now=$(hma_cfg_sig "$_c") || _now=""
+      { [ -n "$_sig" ] && [ "$_now" != "$_sig" ]; } && return 0
+      [ "$_gone" = "1" ] && return 0
+    fi
+    sleep "$_iv"
+    _i=$((_i+1))
+  done
+  if [ -f "$_c" ]; then
+    _now=$(hma_cfg_sig "$_c") || _now=""
+    { [ -n "$_sig" ] && [ "$_now" != "$_sig" ]; } && return 0
+    [ "$_gone" = "1" ] && return 0
+  fi
+  return 1
+}
+
+# 最小骨架模板：HMA-OSS oss-177 实测「正常运行但从不写 config.json」，只在有实际配置变更时落盘
+hma_seed_file() {
+  for _s in "${HMA_SEED:-}" "$MODDIR/config/hma_seed.json" /data/adb/modules/hidesu_oneshot/config/hma_seed.json; do
+    [ -n "$_s" ] || continue
+    [ -f "$_s" ] && { printf '%s' "$_s"; return 0; }
+  done
+  return 1
+}
+
+# 写最小骨架：单行化（注入链路按行处理）+ system:system 0600 + JSON 校验，失败不留半截文件
+hma_seed_write() {  # DIR
+  _sd="$1"
+  _sc="$_sd/config.json"
+  [ -f "$_sc" ] && return 0
+  _ss=$(hma_seed_file) || return 1
+  _flat=$(tr -d '\n\r' < "$_ss" 2>/dev/null)
+  [ -n "$_flat" ] || return 1
+  printf '%s\n' "$_flat" > "$_sc" 2>/dev/null || return 1
+  hma_fix_perm "$_sc"
+  if ! hma_json_ok "$_sc"; then
+    rm -f "$_sc" 2>/dev/null
+    return 1
+  fi
+  return 0
+}
+
+# 让 HMA 重新读配置：force-stop 后再拉起
+hma_restart_app() {  # PKG
+  am force-stop "$1" >/dev/null 2>&1
+  sleep 1
+  hma_launch >/dev/null 2>&1
+  return 0
+}
+
+# 确保 config.json 可用
+#   ① 已存在 → 直接用
+#   ② 缺、目录在 → 写最小骨架 → force-stop + start → 等 HMA_SEED_WAIT 秒
+#   ③ 目录都没有 → 先拉起 HMA 等目录出现，再按 ② 走
+#   ④ 骨架不可写 / 仍无配置 → 回退「拉起 + 轮询 HMA_LAUNCH_TIMEOUT」，并提示需手动打开 HMA 一次
+# 用法: hma_ensure_cfg [--no-launch]（--dry-run 走 --no-launch：不写文件、不启动应用）
+hma_ensure_cfg() {
+  if _c=$(hma_cfg); then printf '%s' "$_c"; return 0; fi
+  if [ "${1:-}" = "--no-launch" ]; then
+    if _d=$(hma_dir_any); then
+      echo "HMA 目录存在但缺 config.json（${_d}）：正式执行会自动写入最小骨架" >&2
+    else
+      echo "HMA 未安装或从未运行（找不到 /data/misc/hide_my_applist_*）" >&2
+    fi
+    return 1
+  fi
+  if ! _p=$(hma_pkg); then
+    echo "HMA 应用未安装：pm 里找不到 HMA-OSS 包名（可用 HMA_PKG=包名 指定）" >&2
+    return 1
+  fi
+  _d=$(hma_dir_any) || _d=""
+  if [ -z "$_d" ]; then
+    echo "HMA 配置目录尚未创建，启动 $_p 并等待目录出现..." >&2
+    hma_launch >/dev/null 2>&1 || echo "  ! 启动命令未成功，继续等待" >&2
+    if _d=$(hma_wait_dir "${HMA_LAUNCH_TIMEOUT:-30}"); then
+      echo "配置目录已创建: $_d" >&2
+    else
+      _d=""
+      echo "等待超时：${HMA_LAUNCH_TIMEOUT:-30}s 内没有出现 /data/misc/hide_my_applist_*" >&2
+    fi
+  fi
+  if [ -n "$_d" ]; then
+    if hma_seed_write "$_d"; then
+      echo "HMA 配置缺失，已写入最小骨架（${_d}/config.json），重启 HMA 进程加载..." >&2
+      hma_restart_app "$_p"
+      sleep "${HMA_SEED_WAIT:-3}"
+      if _c=$(hma_cfg); then
+        printf '%s' "$_c"
+        return 0
+      fi
+      echo "  ! 骨架写入后仍找不到 config.json，回退到等待 UI 生成" >&2
+    else
+      echo "  ! 骨架不可写（缺 $(hma_seed_file || echo config/hma_seed.json) 或权限不足），回退到等待 UI 生成" >&2
+    fi
+  fi
+  echo "自动启动 $_p 并等待最长 ${HMA_LAUNCH_TIMEOUT:-30}s（HMA 只在有配置变更时才写盘）..." >&2
+  hma_launch >/dev/null 2>&1 || echo "  ! 启动命令未成功，继续等待" >&2
+  if _c=$(hma_wait_cfg); then
+    echo "配置文件已生成: $_c" >&2
+    printf '%s' "$_c"
+    return 0
+  fi
+  echo "等待超时：需手动打开 HMA-OSS 一次并在面板里保存任意一项，让它写出 config.json（或检查 config/hma_seed.json 是否随模块安装）" >&2
+  return 1
+}
+
+hma_fix_perm() { chown system:system "$1" 2>/dev/null; chmod 600 "$1" 2>/dev/null; return 0; }
+
+# ---------------------------------------------------------------- 模板 / 条目
+hma_tmpl() {
+  for _t in "${HMA_TMPL:-}" "$MODDIR/config/hma_scope.tmpl" /data/adb/modules/hidesu_oneshot/config/hma_scope.tmpl; do
+    [ -n "$_t" ] || continue
+    [ -f "$_t" ] && { printf '%s' "$_t"; return 0; }
+  done
+  return 1
+}
+
+hma_tmpl_text() { _t=$(hma_tmpl) || return 1; tr -d '\n\r' < "$_t"; }
+
+# 检测器强化档模板（t16）：useWhitelist:true + hideInstallationSource/hideSystemInstallationSource
+# + invertActivityLaunchProtection，专给「我们要骗过的检测器/目标 app」使用（YG 真机春秋条目实证）
+hma_tmpl_det() {
+  for _t in "${HMA_TMPL_DET:-}" "$MODDIR/config/hma_scope_detector.tmpl" /data/adb/modules/hidesu_oneshot/config/hma_scope_detector.tmpl; do
+    [ -n "$_t" ] || continue
+    [ -f "$_t" ] && { printf '%s' "$_t"; return 0; }
+  done
+  return 1
+}
+
+# 模板自检（t16 修订）：占位符 + **预设组必须非空**（v3.0.0 把 applyPresets/applySettingsPresets
+# 全部置空是「风险应用」隐藏失效的根因——root_apps/sus_apps/xposed 才是包可见性过滤的真正开关）
+hma_tmpl_ok() {
+  _txt=$(hma_tmpl_text) || { echo "模板缺失（config/hma_scope.tmpl）"; return 1; }
+  printf '%s' "$_txt" | grep -qF '"__PKG__"' || { echo "模板缺少 __PKG__ 占位符"; return 1; }
+  for _pr in root_apps sus_apps xposed detector_apps; do
+    printf '%s' "$_txt" | grep -q "\"$_pr\"" || { echo "模板 applyPresets 必须含 ${_pr}（预设过滤组，缺则包可见性不生效）"; return 1; }
+  done
+  printf '%s' "$_txt" | grep -qF '"applySettingsPresets":[]' && {
+    echo "模板 applySettingsPresets 不得为空（accessibility/dev_options/input_method 是检测面）"; return 1; }
+  if _dt=$(hma_tmpl_det); then
+    _dtt=$(tr -d '\n\r' < "$_dt")
+    printf '%s' "$_dtt" | grep -qF '"__PKG__"' || { echo "强化档模板缺少 __PKG__ 占位符"; return 1; }
+    printf '%s' "$_dtt" | grep -qF '"useWhitelist":false' || { echo "强化档模板必须 useWhitelist:false（白名单模式会让检测器发现「应用列表被隐藏」自曝）"; return 1; }
+    printf '%s' "$_dtt" | grep -qF '"applyTemplates":["黑名单"]' || { echo "强化档模板必须走黑名单模板（applyTemplates:[\"黑名单\"]）"; return 1; }
+    for _pr in root_apps sus_apps xposed detector_apps; do
+      printf '%s' "$_dtt" | grep -q "\"$_pr\"" || { echo "强化档 applyPresets 必须含 $_pr"; return 1; }
+    done
+  fi
+  return 0
+}
+
+hma_scope_entry() {  # PKG [detector|standard]（默认 detector：scope 里都是要骗过的 app）
+  _sm="${2:-detector}"
+  case "$_sm" in
+    standard) _tf=$(hma_tmpl) || return 1 ;;
+    *)        _tf=$(hma_tmpl_det 2>/dev/null) || _tf=$(hma_tmpl) || return 1 ;;
+  esac
+  _txt=$(tr -d '\n\r' < "$_tf") || return 1
+  # 模板名动态匹配（t16b）：HMA 落盘的模板名可能是用户自定义的（如 HIDE MY CUSTOM APP），
+  # 模板里的 applyTemplates:["黑名单"] 必须替换成实际存在的模板名，否则引用空模板、黑名单不生效
+  _tk=$(hma_blacklist_tmpl 2>/dev/null) || _tk=""
+  if [ -n "$_tk" ] && [ "$_tk" != "黑名单" ]; then
+    _txt=$(printf '%s' "$_txt" | sed "s/黑名单/$_tk/g")
+  fi
+  printf '%s' "$_txt" | sed "s/__PKG__/$1/"
+}
+
+# ---------------------------------------------------------------- 通用小工具
+hma_sed_escape() { printf '%s' "$1" | sed -e 's/[\\/&]/\\&/g'; }
+
+# 可移植就地编辑：不依赖 sed -i 在 GNU/BSD/toybox 之间的参数差异
+sed_file() {
+  _f="$1"; _sc="$2"
+  _tmp="$_f.hs-tmp.$$"
+  if sed "$_sc" "$_f" > "$_tmp" 2>/dev/null; then
+    mv -f "$_tmp" "$_f" && return 0
+  fi
+  rm -f "$_tmp" 2>/dev/null
+  return 1
+}
+
+hma_snapshot() { [ -f "$1" ] || return 1; cp -f "$1" "$1$PRE"; }
+
+hma_restore_pre() {
+  _f="$1"
+  [ -f "$_f$PRE" ] || return 1
+  cp -f "$_f$PRE" "$_f" || return 1
+  hma_fix_perm "$_f"
+  return 0
+}
+
+# ---------------------------------------------------------------- JSON 校验
+# 无 jq 时的兜底：完整 JSON 语法校验（对象/数组/字符串/数字/字面量 + 末尾残留）
+# 性能注意：BWK / toybox awk 的 substr(S,k,1) 是 O(len(S))，大文件逐字符扫描会退化成 O(n^2)；
+#           所以取字符走「逐字符数组」或「分块缓存」两条路，由 chars（shell 侧探测）选择。
+HMA_JSON_AWK='
+function jbad(m) { printf("json: %s (pos %d)\n", m, P) > "/dev/stderr"; exit 1 }
+function chr(k,  off) {
+  if (chars == 1) return CA[k]
+  off = int((k - 1) / CHSZ)
+  if (off != CB) { CB = off; CC = substr(S, off * CHSZ + 1, CHSZ) }
+  return substr(CC, k - off * CHSZ, 1)
+}
+function jws(  c) {
+  while (P <= L) {
+    c = chr(P)
+    if (c == " " || c == "\t" || c == "\n" || c == "\r") P++
+    else return
+  }
+}
+function jstr(  c) {
+  P++
+  while (P <= L) {
+    c = chr(P)
+    if (c == "\\") { P += 2; continue }
+    if (c == "\"") { P++; return }
+    P++
+  }
+  jbad("字符串未闭合")
+}
+function jnum(  c) {
+  if (chr(P) == "-") P++
+  c = chr(P)
+  if (c == "0") P++
+  else if (c ~ /[1-9]/) { while (chr(P) ~ /[0-9]/) P++ }
+  else jbad("数字格式错误")
+  if (chr(P) == ".") {
+    P++
+    if (chr(P) !~ /[0-9]/) jbad("小数格式错误")
+    while (chr(P) ~ /[0-9]/) P++
+  }
+  c = chr(P)
+  if (c == "e" || c == "E") {
+    P++
+    c = chr(P)
+    if (c == "+" || c == "-") P++
+    if (chr(P) !~ /[0-9]/) jbad("指数格式错误")
+    while (chr(P) ~ /[0-9]/) P++
+  }
+}
+function jarr(  c) {
+  P++
+  jws()
+  if (chr(P) == "]") { P++; return }
+  while (1) {
+    jval()
+    jws()
+    c = chr(P)
+    if (c == ",") { P++; continue }
+    if (c == "]") { P++; return }
+    jbad("数组缺少 , 或 ]")
+  }
+}
+function jobj(  c) {
+  P++
+  jws()
+  if (chr(P) == "}") { P++; return }
+  while (1) {
+    jws()
+    if (chr(P) != "\"") jbad("对象缺少键")
+    jstr()
+    jws()
+    if (chr(P) != ":") jbad("缺少冒号")
+    P++
+    jval()
+    jws()
+    c = chr(P)
+    if (c == ",") { P++; continue }
+    if (c == "}") { P++; return }
+    jbad("对象缺少 , 或 }")
+  }
+}
+function jval(  c) {
+  jws()
+  if (P > L) jbad("意外结束")
+  c = chr(P)
+  if (c == "{") return jobj()
+  if (c == "[") return jarr()
+  if (c == "\"") return jstr()
+  if (c == "-" || c ~ /[0-9]/) return jnum()
+  if (substr(S, P, 4) == "true") { P += 4; return }
+  if (substr(S, P, 5) == "false") { P += 5; return }
+  if (substr(S, P, 4) == "null") { P += 4; return }
+  jbad("非法值起始字符")
+}
+{ S = S $0 "\n" }
+END {
+  L = length(S); P = 1
+  if (L == 0) jbad("空文件")
+  if (chars == 1) { NCH = split(S, CA, ""); if (NCH != L) chars = 0 }
+  if (chars == 0) { CHSZ = 256; CB = -1; CC = "" }
+  if (substr(S, 1, 1) == "\357\273\277") P = 2
+  else if (substr(S, 1, 3) == "\357\273\277") P = 4
+  jval()
+  jws()
+  if (P <= L) jbad("末尾多余内容")
+  exit 0
+}
+'
+
+# 探测 awk 是否支持 split(S, A, "") 逐字符切分（gawk / BWK / mawk 支持，部分 toybox 实现不支持）
+hma_awk_chars() {
+  if [ -z "${_HMA_AWK_CHARS:-}" ]; then
+    if awk 'BEGIN { if (split("ab", _t, "") == 2) exit 0; exit 1 }' >/dev/null 2>&1; then
+      _HMA_AWK_CHARS=1
+    else
+      _HMA_AWK_CHARS=0
+    fi
+  fi
+  printf '%s' "$_HMA_AWK_CHARS"
+}
+
+# 校验失败时打印原因；成功静默
+hma_json_check() {
+  _f="$1"
+  [ -f "$_f" ] || { echo "文件不存在: $_f"; return 1; }
+  if command -v jq >/dev/null 2>&1; then
+    jq empty "$_f" 2>/dev/null && return 0
+    jq empty "$_f" 2>&1 | head -2
+    return 1
+  fi
+  awk -v chars="$(hma_awk_chars)" "$HMA_JSON_AWK" "$_f" 2>&1 >/dev/null
+}
+
+hma_json_ok() { hma_json_check "$1" >/dev/null 2>&1; }
+
+# ---------------------------------------------------------------- 黑名单
+# 取「黑名单」模板的 appList 原文；没有黑名单键时退回第一个 appList
+# 目标黑名单模板名（t16b）：优先「黑名单」，否则取配置里的第一个模板
+# —— v3.0.0 硬编码 "黑名单"，而 HMA-OSS 实际落盘用的常是用户自定义模板名（如 HIDE MY CUSTOM APP），
+#    导致 hma_blacklist_add 的 awk 找不到锚点 → "写入失败"（真机实证）
+hma_blacklist_tmpl() {
+  _c=$(hma_cfg) || return 1
+  if command -v jq >/dev/null 2>&1; then
+    _k=$(jq -r '(.templates // {}) | if has("黑名单") then "黑名单" else (keys_unsorted[0] // "") end' "$_c" 2>/dev/null)
+    [ -n "$_k" ] && { printf '%s' "$_k"; return 0; }
+  fi
+  printf '%s' "黑名单"
+}
+
+# 输出纯 JSON 数组（如 ["a","b"]），不再带 "appList": 前缀
+hma_blacklist_raw() {
+  _c=$(hma_cfg) || return 1
+  if command -v jq >/dev/null 2>&1; then
+    _k=$(hma_blacklist_tmpl 2>/dev/null) || _k=""
+    if [ -n "$_k" ]; then
+      _a=$(jq -c --arg k "$_k" '(.templates[$k].appList // [])' "$_c" 2>/dev/null)
+      [ -n "$_a" ] && { printf '%s' "$_a"; return 0; }
+    fi
+  fi
+  # awk 兜底：取第一个 appList（修正 v3.0.0 的 [^]] 在 toybox awk 下的解析歧义）
+  awk '
+    { S = S $0 "\n" }
+    END {
+      j = index(S, "\"appList\":[")
+      if (j == 0) exit 1
+      b = j + length("\"appList\":")
+      k = b + 1; depth = 1
+      while (k <= length(S)) {
+        c = substr(S, k, 1)
+        if (c == "[") depth++
+        else if (c == "]") { depth--; if (depth == 0) break }
+        k++
+      }
+      if (depth != 0) exit 1
+      print substr(S, b, k - b + 1)
+    }' "$_c" 2>/dev/null
+}
+
+# 往「黑名单」的 appList 追加一条：按位插入，空数组/非空数组都不会写出 [], 这种非法 JSON
+hma_blacklist_add() {  # PKG
+  _c=$(hma_cfg) || return 1
+  case "$1" in ''|*[!A-Za-z0-9._]*) return 1 ;; esac
+  hma_has_pkg "$1" && return 0
+  # jq 路径（首选）：写入「黑名单」模板，无该模板则写第一个模板，模板全无则创建「黑名单」
+  if command -v jq >/dev/null 2>&1; then
+    _tmp="$_c.hs-tmp.$$"
+    jq --arg p "$1" '
+      (.templates // {}) as $t
+      | (if $t["黑名单"] then "黑名单" else ($t | keys_unsorted[0] // "") end) as $k
+      | if $k == "" then .templates = ((.templates // {}) + {"黑名单": {"isWhitelist": false, "appList": [$p]}})
+        else .templates[$k].appList = (((.templates[$k].appList // []) + [$p]) | unique)
+        end
+    ' "$_c" > "$_tmp" 2>/dev/null && mv -f "$_tmp" "$_c" || { rm -f "$_tmp" 2>/dev/null; return 1; }
+    hma_has_pkg "$1"
+    return $?
+  fi
+  _tmp="$_c.hs-tmp.$$"
+  awk -v pkg="$1" '
+    { S = S $0 "\n" }
+    END {
+      base = 0; len = 0
+      i = index(S, "\"黑名单\"")
+      if (i > 0) {
+        R = substr(S, i)
+        if (match(R, /"appList":\[[^]]*\]/)) { base = i + RSTART - 1; len = RLENGTH }
+      }
+      if (base == 0) {
+        if (match(S, /"appList":\[[^]]*\]/)) { base = RSTART; len = RLENGTH }
+        else exit 2
+      }
+      ob = base + 10
+      if (substr(S, ob, 1) != "[") exit 2
+      if (substr(S, base + len - 1, 1) != "]") exit 2
+      body = substr(S, ob + 1, len - 12)
+      if (body ~ /^[[:space:]]*$/) ins = "\"" pkg "\""
+      else ins = "\"" pkg "\"," body
+      printf "%s%s%s", substr(S, 1, ob), ins, substr(S, base + len - 1)
+    }' "$_c" > "$_tmp" 2>/dev/null && mv -f "$_tmp" "$_c" || { rm -f "$_tmp" 2>/dev/null; return 1; }
+  hma_has_pkg "$1"
+}
+
+hma_blacklist_count() {
+  _raw=$(hma_blacklist_raw) || { echo 0; return; }
+  # raw 现在是纯数组 [...]
+  _body=$(printf '%s' "$_raw" | sed 's/^\[//; s/\]$//')
+  printf '%s' "$_body" | tr ',' '\n' | grep -c '"' || true
+}
+
+hma_has_pkg() {
+  _raw=$(hma_blacklist_raw) || return 1
+  printf '%s' "$_raw" | grep -qF "\"$1\""
+}
+
+hma_manager_pkg() {
+  _m=""
+  if command -v ksud >/dev/null 2>&1; then
+    _m=$(ksud debug package 2>/dev/null | tr -d '\r' | head -1)
+  fi
+  case "$_m" in
+    *[!A-Za-z0-9._]*|'') _m="" ;;
+  esac
+  [ -n "$_m" ] || _m=$(/data/adb/ksud debug package 2>/dev/null | tr -d '\r' | head -1)
+  case "$_m" in
+    *[!A-Za-z0-9._]*|'') _m="" ;;
+  esac
+  [ -n "$_m" ] || _m=$(pm list packages 2>/dev/null | sed 's/^package://' | grep -iE 'ksu|kernelsu|bakasu|resukisu' | head -1)
+  printf '%s' "$_m"
+}
+
+hma_targets() {
+  _mgr=$(hma_manager_pkg)
+  [ -n "$_mgr" ] && echo "$_mgr"
+  pm list packages 2>/dev/null | sed 's/^package://' | grep -iE 'kernelsu|ksunext|bakasu|resukisu|sukisu|magisk|apatch|lsposed|edxposed|xposed|vector|shamiko|hide_my_applist|hma_oss|tricky.?store|playintegrity|susfs|zygisk|shizuku|rikka|tailscale|hkf|spoof|inject' | while read -r q; do
+    [ "$q" = "$_mgr" ] && continue
+    echo "$q"
+  done
+}
+
+# ---------------------------------------------------------------- scope 解析
+# 取出 scope 对象原文（按大括号配平，跳过字符串内的括号）
+# t9 线性化（真机实测旧实现 700KB 单次 ~10min，S3 38min 只注入 196/676 条）：
+#   旧实现两处平方级开销：① `S = S $0 "\n"` 每读到一行就把「已读全文」重拼一次；
+#   ② `O = O C` 又把已扫出的文本逐字符重拼一次（单行配置也躲不过，是主因）。
+#   新实现：① 第一个 awk 把每行写成「行内容 + \001 哨兵」（合法 JSON 内不可能出现裸控制字符），
+#         整份文件因此变成**一条记录**，第二个 awk 只做一次赋值；输出前 gsub 把哨兵还原成换行
+#         —— 逐字节等价（多行/CRLF/无尾换行三种形态都成立）；
+#          ② 扫描只维护下标 st/en，最后一次 substr 出结果，不在循环里累加字符串；
+#          ③ 逐字符访问与 JSON 校验器同一口径：awk 支持 split(S,A,"") 时用字符数组（O(1)/字符），
+#            否则退化到 256 字节分块缓存，避免对超长串反复 substr。
+hma_scope_raw() {
+  [ "${HMA_SCOPE_DEBUG:-0}" = "1" ] && echo "[dbg] scope_raw" >&2
+  _c=$(hma_cfg) || return 1
+  LC_ALL=C awk '{ printf "%s\001", $0 }' "$_c" 2>/dev/null | LC_ALL=C awk -v chars="$(hma_awk_chars)" '
+    function at(k,  off) {
+      if (SPL) return CA[k]
+      off = int((k - 1) / CH)
+      if (off != CB) { CB = off; CC = substr(S, off * CH + 1, CH) }
+      return substr(CC, k - off * CH, 1)
+    }
+    BEGIN { SPL = (chars == 1); CH = 256; CB = -1 }
+    { S = $0 }
+    END {
+      if (S == "") exit 1
+      if (SPL) { NCH = split(S, CA, ""); if (NCH != length(S)) SPL = 0 }
+      i = index(S, "\"scope\":")
+      if (i == 0) exit 1
+      L = length(S)
+      P = i + 8
+      while (P <= L && at(P) != "{") P++
+      if (P > L) exit 1
+      st = P; D = 0; Q = 0; E = 0; en = 0
+      while (P <= L) {
+        C = at(P)
+        if (Q) {
+          if (E) E = 0
+          else if (C == "\\") E = 1
+          else if (C == "\"") Q = 0
+        } else if (C == "\"") Q = 1
+        else if (C == "{") D++
+        else if (C == "}") D--
+        en = P
+        P++
+        if (!Q && D == 0 && C == "}") break
+      }
+      if (D != 0 || en == 0) exit 1
+      out = substr(S, st, en - st + 1)
+      gsub("\001", "\n", out)
+      printf "%s", out
+    }' 2>/dev/null
+}
+
+# scope 原文缓存（t9）：cmd_scope 里 N 个包 × has/复核会对同一份配置反复整体解析，
+# 旧实现每次都是 O(n) 全量扫描（真机 676 包 = 上千次），是 38min 的另一半原因。
+# 现在同一次进程内只解析一次。写操作不逐次失效的原因：cmd_scope 只做「插入」（_want 已去重），
+# 插入只会新增条目，所以「缓存里没有 ⇒ 文件里也没有」仍成立；需要精确条数时显式 drop 后重取。
+HMA_SCOPE_CACHE=""
+HMA_SCOPE_CACHED=0
+HMA_SCOPE_CACHE_RC=1
+hma_scope_cache_drop() { HMA_SCOPE_CACHE=""; HMA_SCOPE_CACHED=0; HMA_SCOPE_CACHE_RC=1; return 0; }
+# t9b 关键修正：缓存必须落在**父 shell**。命令替换（_r=$(…)）一定 fork 子 shell，
+# 子 shell 里给 HMA_SCOPE_CACHE* 赋值出了子 shell 就丢了 —— t9 的缓存因此是死代码。
+# 下面 warm 用「赋值语句在本函数体内直接执行、只有 RHS 进子 shell」的写法，由调用方直接调；
+# 解析失败也置 CACHED=1（否则每个包名都会重试一次解析），要重试时显式 drop。
+hma_scope_cache_warm() {
+  [ "$HMA_SCOPE_CACHED" = "1" ] && return "$HMA_SCOPE_CACHE_RC"
+  if HMA_SCOPE_CACHE=$(hma_scope_raw); then
+    HMA_SCOPE_CACHE_RC=0
+  else
+    HMA_SCOPE_CACHE=""
+    HMA_SCOPE_CACHE_RC=1
+  fi
+  HMA_SCOPE_CACHED=1
+  return "$HMA_SCOPE_CACHE_RC"
+}
+# 给 pkgs/count/detector 这类调用次数少的地方用：即便被放进命令替换，也只是「该子 shell 内有效」
+hma_scope_raw_cached() {
+  hma_scope_cache_warm || return 1
+  printf '%s' "$HMA_SCOPE_CACHE"
+}
+
+# t9b：不起子 shell、不起 grep —— 父 shell 里热一次缓存，再用 case 内建匹配（700KB 只扫一遍）。
+# 原来 `_r=$(hma_scope_raw_cached)` 既 fork，缓存又落在子 shell 里，等于每条包名都重解析一遍。
+hma_scope_has() {  # PKG
+  hma_scope_cache_warm || return 1
+  # 紧凑形（HMA 真机落盘格式）："pkg":{
+  case "$HMA_SCOPE_CACHE" in
+    *"\"$1\":{"*) return 0 ;;
+  esac
+  # 宽松形（漂亮打印/手改过的配置）："pkg":  {  —— 允许冒号后任意空白再跟 {。
+  # 只用 case 内建匹配，不 fork grep，所以第二条也只是再扫一遍字符串；
+  # 唯一误判面是「以该包名为键、且字符串值恰好以 { 开头」（HMA 的 scope 值都是对象，不会出现）。
+  case "$HMA_SCOPE_CACHE" in
+    *"\"$1\":"[[:space:]]*"{"*) return 0 ;;
+  esac
+  return 1
+}
+
+# scope 内的条目包名（只认带点的包名键，排除 extraSettings 之类的配置键）
+hma_scope_pkgs() {
+  _r=$(hma_scope_raw_cached) || return 0
+  printf '%s' "$_r" | grep -o '"[A-Za-z0-9._]*":{' | sed 's/":{$//; s/^"//' | grep '\.' | awk '!seen[$0]++'
+}
+
+hma_scope_count() { printf '%s\n' "$(hma_scope_pkgs)" | awk 'NF { n++ } END { print n + 0 }'; }
+
+hma_detector_in_scope() {  # 打印已在 scope 的检测器包名
+  _r=$(hma_scope_raw_cached) || return 1
+  _f=""
+  for _p in $HMA_DETECTORS; do
+    printf '%s' "$_r" | grep -qF "\"$_p\":{" && _f="$_f $_p"
+  done
+  [ -n "$_f" ] || return 1
+  printf '%s' "$_f" | sed 's/^ //'
+}
+
+# 要注入 scope 的包：配置里的目标包 + 已安装检测器；pm 不可用或无检测器时铺满静态清单
+hma_scope_wanted() {  # [--all]
+  _all=0
+  [ "${1:-}" = "--all" ] && _all=1
+  _tg=""
+  if command -v hs_targets >/dev/null 2>&1; then _tg=$(hs_targets 2>/dev/null); fi
+  _det=""
+  if [ "$_all" -eq 0 ]; then
+    _pl=$(pm list packages 2>/dev/null)
+    if printf '%s' "$_pl" | grep -q '^package:'; then
+      for _p in $HMA_DETECTORS; do
+        printf '%s' "$_pl" | grep -qx "package:$_p" && _det="$_det $_p"
+      done
+    fi
+  fi
+  [ -z "$_det" ] && _det="$HMA_DETECTORS"
+  # t4d 关键修复（真机实证）：scope 只注入 TARGETS+检测器（2 条）时，「风险应用」照旧可见——
+  # 因为检测器通过 system_server 的 binder 拿到完整包列表，仅 hook 检测器自身进程无效。
+  # 参考实现（YG 真机 589 条 scope）证明：必须覆盖大量进程。默认改为「所有已安装应用」。
+  # 可用 HMA_SCOPE_ALL=0 退回精简模式（仅 TARGETS+检测器）。
+  if [ "${HMA_SCOPE_ALL:-1}" = "1" ]; then
+    _pkgs=$(pm list packages 2>/dev/null | sed 's/^package://')
+    printf '%s %s %s' "$_tg" "$_det" "$_pkgs" | awk '{ for (i = 1; i <= NF; i++) if (!seen[$i]++) print $i }'
+  else
+    printf '%s %s' "$_tg" "$_det" | awk '{ for (i = 1; i <= NF; i++) if (!seen[$i]++) print $i }'
+  fi
+}
+
+# scope 条目是否「合格」（t16b）：applyPresets 非空 = 预设过滤组已启用。
+# 不合格（如 v3.0.0 注入的空预设条目）在 scope 阶段会被替换为当前模板版本。
+hma_scope_ok() {  # PKG
+  _ok_c=$(hma_cfg) || return 1
+  command -v jq >/dev/null 2>&1 || return 0
+  _ok_n=$(jq -r --arg p "$1" '(.scope[$p].applyPresets // []) | length' "$_ok_c" 2>/dev/null)
+  case "$_ok_n" in ''|*[!0-9]*) return 0 ;; esac
+  [ "$_ok_n" -ge 1 ]
+}
+
+# 删除一条 scope 条目（替换前用）
+hma_scope_del() {  # PKG
+  _dl_c=$(hma_cfg) || return 1
+  command -v jq >/dev/null 2>&1 || return 1
+  _dl_t="$_dl_c.hs-tmp.$$"
+  jq --arg p "$1" 'del(.scope[$p])' "$_dl_c" > "$_dl_t" 2>/dev/null && mv -f "$_dl_t" "$_dl_c" || {
+    rm -f "$_dl_t" 2>/dev/null; return 1; }
+  return 0
+}
+
+# 往 scope 对象插入一条条目：空对象直接替换，非空对象插到 "scope":{ 之后
+hma_scope_insert() {  # PKG
+  _c=$(hma_cfg) || return 1
+  _e=$(hma_scope_entry "$1") || return 1
+  [ -n "$_e" ] || return 1
+  _es=$(hma_sed_escape "$_e")
+  # t9：归一化是「整份配置的一次性属性」，不必每条插入都做 —— 已有规范写法
+  # （"scope":{ 后紧跟非空白字符）时跳过两次全文件重写，676 条插入省掉 ~1350 次 700KB 回写。
+  if ! grep -qE '"scope":[{][^[:space:]]' "$_c" 2>/dev/null; then
+    sed_file "$_c" 's/"scope"[[:space:]]*:[[:space:]]*{/"scope":{/' || return 1
+    sed_file "$_c" 's/"scope":{[[:space:]]*}/"scope":{}/' || return 1
+  fi
+  if grep -q '"scope":{}' "$_c" 2>/dev/null; then
+    sed_file "$_c" "s|\"scope\":{}|\"scope\":{$_es}|" || return 1
+  elif grep -q '"scope":{' "$_c" 2>/dev/null; then
+    sed_file "$_c" "s|\"scope\":{|\"scope\":{$_es,|" || return 1
+  elif grep -q '"scope"[[:space:]]*:' "$_c" 2>/dev/null; then
+    echo "  ! scope 字段不是对象，拒绝写入" >&2
+    return 1
+  else
+    sed_file "$_c" "1s|^{|{\"scope\":{$_es},|" || return 1
+  fi
+  # t9：复核走文件级 grep（C 速度，700KB ~5ms），不再为每条插入重解析整份配置。
+  # 「\"pkg\":{」只可能出现在 scope 里（templates 的键是模板名，appList 里是纯字符串元素）。
+  grep -qF "\"$1\":{" "$_c" 2>/dev/null
+}
+
+# ---------------------------------------------------------------- 命令
+cmd_status() {
+  _d=$(hma_dir) || {
+    if _any=$(hma_dir_any); then
+      echo "HMA 目录   : $_any"
+      echo "配置       : 缺 config.json（HMA-OSS 首次运行未完成；执行 hmafeed scope 会自动启动并等待 ≤${HMA_LAUNCH_TIMEOUT:-30}s）"
+    else
+      echo "HMA: 未安装或未初始化（配置目录不存在）"
+    fi
+    return 1
+  }
+  _c="$_d/config.json"
+  echo "HMA 目录   : $_d"
+  echo "配置大小   : $(wc -c < "$_c" 2>/dev/null | tr -d ' ') 字节"
+  echo "黑名单条目 : $(hma_blacklist_count)"
+  _sp=$(hma_scope_pkgs | tr '\n' ',' | sed 's/,$//')
+  if [ -n "$_sp" ]; then
+    echo "检测器作用域: $_sp 已在 scope（共 $(hma_scope_count) 条）"
+  else
+    echo "检测器作用域: 未发现（scope 为空，执行 hmafeed scope 注入）"
+  fi
+  if hma_json_ok "$_c"; then echo "JSON 校验  : ok"; else echo "JSON 校验  : FAIL（$(hma_json_check "$_c" | head -1)）"; fi
+  echo "---- 目标包 ----"
+  hma_targets | while read -r p; do
+    [ -n "$p" ] || continue
+    if hma_has_pkg "$p"; then echo "  [已隐藏] $p"; else echo "  [待注入] $p"; fi
+  done
+  [ -f "$_c$BAK" ] && echo "备份       : $_c$BAK"
+  return 0
+}
+
+cmd_list() { hma_targets; }
+
+cmd_scope_list() { _p=$(hma_scope_pkgs); [ -n "$_p" ] && printf '%s\n' "$_p" || echo "（scope 为空）"; }
+
+# 黑名单注入循环（ensure 之后；含 .hidesu-pre 快照与 JSON 校验回滚；输出契约不变）。
+# cmd_apply 与 --force 的受控重放共用。
+hma_apply_loop() { # CFG
+  _c="$1"
+  hma_snapshot "$_c" || { echo "快照失败，中止"; return 1; }
+  if mkdir -p /data/adb/hidesu 2>/dev/null && [ -w /data/adb/hidesu ]; then
+    _tf=/data/adb/hidesu/hma_targets.tmp
+  else
+    _tf="${TMPDIR:-/tmp}/hma_targets.$$"
+  fi
+  hma_targets > "$_tf" 2>/dev/null || { echo "目标清单写入失败，中止"; return 1; }
+  _n=0; _fail=0
+  while read -r p; do
+    [ -n "$p" ] || continue
+    case "$p" in *[!A-Za-z0-9._]*) continue ;; esac
+    if hma_has_pkg "$p"; then continue; fi
+    hma_blacklist_add "$p" || { _fail=$((_fail + 1)); echo "  ! 写入失败: $p"; continue; }
+    _n=$((_n+1))
+    echo "  注入 $p"
+  done < "$_tf"
+  rm -f "$_tf" 2>/dev/null
+  hma_fix_perm "$_c"
+  if ! hma_json_ok "$_c"; then
+    if hma_restore_pre "$_c"; then
+      rm -f "$_c$PRE" 2>/dev/null
+      echo "JSON 校验失败：已回滚到写入前快照（config.json 逐字节还原），黑名单未改动"
+    else
+      echo "JSON 校验失败：回滚失败，快照保留在 $_c$PRE"
+    fi
+    return 1
+  fi
+  rm -f "$_c$PRE" 2>/dev/null
+  # 输出契约：明细 → 提示 → 结果行（成功「完成：」/ 失败「失败：」，恒为最后一行）
+  echo "提示：杀掉检测器进程再重开即生效，无需重启"
+  if [ "$_fail" -gt 0 ]; then
+    echo "失败：黑名单写入 $_fail 条失败（本次成功 $_n 条）"
+    return 1
+  fi
+  echo "完成：本次注入 $_n 条，黑名单现有 $(hma_blacklist_count) 条"
+  return 0
+}
+
+cmd_apply() { # [--force] —— --force=补配全链（WebUI「补配」入口）：apply → scope → persist（丢失受控重放一次）
+  _force=0
+  [ "${1:-}" = "--force" ] && _force=1
+  _c=$(hma_ensure_cfg) || { echo "HMA 配置不可用：黑名单注入中止（未写入任何文件）"; return 1; }
+  # 发现 B（M0 取证）：config 仍是骨架原文时，先等 HMA app 完成首次配置迁移再注入，
+  # 否则注入会被 app 的迁移覆写整份丢掉（实测 14:22:48 覆写为 483B 默认模板）。
+  if hma_cfg_is_seed; then
+    _sig=$(hma_cfg_sig "$_c")
+    echo "config 为骨架原文，等待 HMA app 首次配置落盘（≤${HMA_FIRST_WRITE_TIMEOUT:-90}s，间隔 $(hma_poll_iv)s）..." >&2
+    if hma_wait_first_write "$_sig" "${HMA_FIRST_WRITE_TIMEOUT:-90}"; then
+      echo "app 首写完成：在其迁移结果之上注入" >&2
+    else
+      echo "  ! 首写等待超时：按骨架继续注入（persist 复查把关；被覆写可 --force 受控重放）" >&2
+    fi
+  fi
+  [ -f "$_c$BAK" ] || cp -f "$_c" "$_c$BAK" || { echo "备份失败，中止"; return 1; }
+  if ! hma_apply_loop "$_c"; then return 1; fi
+  [ "$_force" = "1" ] || return 0
+  # ---- --force 重跑全链 ----
+  _s_rc=0
+  cmd_scope >/dev/null 2>&1 || _s_rc=$?
+  if [ "$_s_rc" != "0" ]; then
+    echo "失败：补配全链 scope 阶段未通过（rc=${_s_rc}），黑名单注入已完成"
+    return 1
+  fi
+  if cmd_persist >/dev/null 2>&1; then
+    echo "完成：补配全链 黑名单 $(hma_blacklist_count) 条 / scope $(hma_scope_count) 条（持久校验通过）"
+    return 0
+  fi
+  echo "  ! persist 复查发现注入丢失，受控重放 apply+scope 一次..." >&2
+  hma_apply_loop "$_c" >/dev/null 2>&1
+  cmd_scope >/dev/null 2>&1
+  if cmd_persist >/dev/null 2>&1; then
+    echo "完成：补配全链 黑名单 $(hma_blacklist_count) 条 / scope $(hma_scope_count) 条（复查重放后持久校验通过）"
+    return 0
+  fi
+  echo "失败：补配全链 持久校验仍未通过（注入被反复覆写；可 hmafeed revert 还原 .hidesu-bak 后再 --force）"
+  return 1
+}
+
+# ---------------------------------------------------------------- 配置就绪（PB-03 方案 C 锚点序列）
+# 用法: hmafeed prepare [--skip-launch]
+#   ①② 双锚点（svc 配置目录 = HMA-Service 初始化完成；app 进程 = binder 就绪）等待 ≤HMA_ANCHOR_TIMEOUT
+#   ③ config.json 缺失 → 写最小骨架（root 直接写即成功锚点，不等 app 落盘）→ force-stop+start 重载
+#   ④ 等 app 首写（≤HMA_FIRST_WRITE_TIMEOUT；发现 B：注入必须等迁移落盘后再做）
+# 输出契约：stdout 恒以「完成：配置就绪 <dir>（锚点 svc=N app=N；app 首写=preexisting|done|timeout）」
+# 或「失败：…」收尾；过程明细走 stderr。
+cmd_prepare() { # [--skip-launch]
+  _skl=0
+  [ "${1:-}" = "--skip-launch" ] && _skl=1
+  _p=$(hma_pkg) || _p=""
+  HM_SVC=0; hma_svc_ready && HM_SVC=1
+  HM_APP=0; [ -n "$_p" ] && hma_app_up "$_p" && HM_APP=1
+  if [ "$HM_SVC" = "1" ] && [ "$HM_APP" = "1" ]; then
+    echo "锚点：svc=1 app=1（进入 prepare 前已就绪）" >&2
+  elif [ -z "$_p" ]; then
+    if [ "$HM_SVC" = "1" ]; then
+      echo "  ! 未找到 HMA 应用包（应用层缺失）；svc 数据目录在，按 F2 继续骨架链" >&2
+    else
+      echo "失败：HMA 应用与配置目录均未就绪（app 未安装且 svc 目录不存在）"
+      return 1
+    fi
+  elif [ "$_skl" = "1" ]; then
+    echo "锚点：跳过等待（--skip-launch；svc=$HM_SVC app=${HM_APP}）" >&2
+  else
+    echo "等待双锚点（svc 数据目录 + app 进程，≤${HMA_ANCHOR_TIMEOUT:-90}s / 间隔 $(hma_poll_iv)s）..." >&2
+    if hma_wait_anchors "$_p" "${HMA_ANCHOR_TIMEOUT:-90}"; then
+      HM_SVC=1; HM_APP=1
+      echo "锚点：双就绪" >&2
+    else
+      HM_SVC=0; hma_svc_ready && HM_SVC=1
+      HM_APP=0; hma_app_up "$_p" && HM_APP=1
+      echo "  ! 锚点等待超时（svc=$HM_SVC app=${HM_APP}），按 F2 继续" >&2
+    fi
+  fi
+  # ③ 骨架（root 直接写 = 成功锚点，不等 app 落盘）
+  _c=$(hma_cfg) || _c=""
+  if [ -z "$_c" ]; then
+    _d=$(hma_dir_any) || _d=""
+    if [ -z "$_d" ]; then
+      echo "失败：HMA 配置目录不存在（svc 锚点未就绪），骨架无处可写"
+      return 1
+    fi
+    if ! hma_seed_write "$_d"; then
+      echo "失败：最小骨架写入失败（$_d/config.json）"
+      return 1
+    fi
+    echo "骨架已写入: $_d/config.json" >&2
+    if [ -n "$_p" ] && [ "$_skl" = "0" ]; then hma_restart_app "$_p"; fi
+    sleep "${HMA_SEED_WAIT:-3}"
+    _c=$(hma_cfg) || _c=""
+  fi
+  if [ -z "$_c" ]; then
+    _d=$(hma_dir_any) && [ -f "$_d/config.json" ] && _c="$_d/config.json"
+  fi
+  [ -n "$_c" ] || { echo "失败：config.json 仍缺失"; return 1; }
+  # ④ 等 app 首写（仅当当前内容仍是骨架原文；三态③非骨架内容直接就绪）
+  _mig="preexisting"
+  if hma_cfg_is_seed; then
+    _sig=$(hma_cfg_sig "$_c")
+    if [ "$_skl" = "1" ]; then
+      _mig="timeout"
+      echo "  ! --skip-launch：不等待 app 首写，按骨架继续" >&2
+    elif hma_wait_first_write "$_sig" "${HMA_FIRST_WRITE_TIMEOUT:-90}"; then
+      _mig="done"
+      echo "app 首写完成（迁移落盘），注入将基于迁移结果" >&2
+    else
+      _mig="timeout"
+      echo "  ! app 首写等待超时（${HMA_FIRST_WRITE_TIMEOUT:-90}s），按骨架继续（persist 复查把关）" >&2
+    fi
+    _c=$(hma_cfg) || _c=""
+    if [ -z "$_c" ]; then
+      _d=$(hma_dir_any) && [ -f "$_d/config.json" ] && _c="$_d/config.json"
+    fi
+    [ -n "$_c" ] || { echo "失败：config.json 在首写等待后缺失"; return 1; }
+  fi
+  echo "完成：配置就绪 ${_c}（锚点 svc=$HM_SVC app=${HM_APP}；app 首写=${_mig}）"
+  return 0
+}
+
+# ---------------------------------------------------------------- 注入持久校验（发现 B 收口）
+# 用法: hmafeed persist —— 注入后 HMA_PERSIST_DELAY（默认 3s）复查：
+#   黑名单 ⊇ 注入源（管理器+关键词命中包）且 scope ⊇ 检测器+目标包；丢失退非 0（调用方可受控重放）
+cmd_persist() {
+  _c=$(hma_cfg) || { echo "失败：HMA 配置不存在，无从复查"; return 1; }
+  if ! hma_json_ok "$_c"; then
+    echo "失败：config.json JSON 校验未通过（$(hma_json_check "$_c" | head -1)）"
+    return 1
+  fi
+  _delay="${HMA_PERSIST_DELAY:-3}"
+  case "$_delay" in ''|*[!0-9]*) _delay=3 ;; esac
+  [ "$_delay" -gt 0 ] && sleep "$_delay"
+  _miss=""
+  _tf="${TMPDIR:-/tmp}/hmapersist.$$"
+  hma_targets > "$_tf" 2>/dev/null
+  while read -r p; do
+    [ -n "$p" ] || continue
+    case "$p" in *[!A-Za-z0-9._]*) continue ;; esac
+    hma_has_pkg "$p" || _miss="$_miss $p"
+  done < "$_tf"
+  rm -f "$_tf" 2>/dev/null
+  for p in $(hma_scope_wanted); do
+    case "$p" in *[!A-Za-z0-9._]*) continue ;; esac
+    hma_scope_has "$p" || _miss="$_miss scope:$p"
+  done
+  if [ -n "$_miss" ]; then
+    echo "失败：注入丢失${_miss}（黑名单 $(hma_blacklist_count) 条 / scope $(hma_scope_count) 条，${_delay}s 复查）"
+    return 1
+  fi
+  echo "完成：注入项持久（黑名单 $(hma_blacklist_count) 条 / scope $(hma_scope_count) 条，${_delay}s 复查）"
+  return 0
+}
+
+cmd_scope() {
+  _mode="${1:-auto}"
+  case "$_mode" in
+    list) cmd_scope_list; return 0 ;;
+    --dry-run|--all) : ;;
+    auto) _mode="" ;;
+    *) echo "用法: hmafeed scope [--all|--dry-run|list]"; return 1 ;;
+  esac
+  _dry=0
+  [ "$_mode" = "--dry-run" ] && _dry=1
+  if [ "$_dry" -eq 1 ]; then
+    _c=$(hma_ensure_cfg --no-launch) || { echo "HMA 配置不可用（预演不启动 HMA-OSS，去掉 --dry-run 可自动启动并等待）"; return 1; }
+  else
+    _c=$(hma_ensure_cfg) || { echo "HMA 配置不可用：scope 注入中止（未写入任何文件）"; return 1; }
+  fi
+  hma_tmpl_ok || return 1
+  echo "HMA 配置   : $_c"
+  echo "scope 模板 : $(hma_tmpl)"
+  _want=$(hma_scope_wanted "$_mode")
+  [ -n "$_want" ] || { echo "没有可注入的包（检查 TARGETS 配置 / 检测器安装状态）"; return 1; }
+  hma_scope_cache_drop     # t9：本次操作重新取一次 raw，循环内所有 has/复核都吃这份缓存
+  hma_scope_cache_warm >/dev/null || true   # t9b：在父 shell 预热（循环里 has 全部命中；stderr 保留给 HMA_SCOPE_DEBUG）
+  if [ "$_dry" -eq 1 ]; then
+    echo "---- 预演（不改写任何文件）----"
+    for p in $_want; do
+      case "$p" in *[!A-Za-z0-9._]*) continue ;; esac
+      if hma_scope_has "$p"; then echo "  = 已在 scope: $p"; else echo "  + 待注入: $p"; fi
+    done
+    return 0
+  fi
+  [ -f "$_c$BAK" ] || cp -f "$_c" "$_c$BAK" || { echo "备份失败，中止"; return 1; }
+  hma_snapshot "$_c" || { echo "快照失败，中止"; return 1; }
+  _n=0; _skip=0; _fail=0
+  for p in $_want; do
+    case "$p" in *[!A-Za-z0-9._]*) echo "  ! 跳过非法包名: $p"; continue ;; esac
+    if hma_scope_has "$p"; then
+      if hma_scope_ok "$p"; then _skip=$((_skip+1)); echo "  = 已在 scope: $p"; continue; fi
+      hma_scope_del "$p" 2>/dev/null && echo "  ~ 替换旧条目（预设组为空，不合格）: $p"
+    fi
+    if hma_scope_insert "$p"; then
+      _n=$((_n+1)); echo "  + 注入 scope: $p"
+    else
+      _fail=$((_fail+1)); echo "  ! 注入失败: $p"
+    fi
+  done
+  hma_scope_cache_drop     # t9：写完重新数一次（插入过，缓存里的条数已过期）
+  hma_scope_cache_warm >/dev/null || true   # t9b：重数前再预热一次（只此 1 次解析）
+  hma_fix_perm "$_c"
+  if ! hma_json_ok "$_c"; then
+    if hma_restore_pre "$_c"; then
+      rm -f "$_c$PRE" 2>/dev/null
+      echo "JSON 校验失败：已回滚到写入前快照（config.json 逐字节还原）"
+    else
+      echo "JSON 校验失败：回滚失败，快照保留在 $_c$PRE"
+    fi
+    return 1
+  fi
+  rm -f "$_c$PRE" 2>/dev/null
+  # 输出契约：明细 → 提示 → 结果行（成功「完成：」/ 失败「失败：」，恒为最后一行）
+  echo "提示：HMA zygisk 后端按 fork 读配置，重启检测器（或重启设备）后生效"
+  if [ "$_fail" -gt 0 ]; then
+    echo "失败：scope 注入 $_fail 条失败（已在 $_skip 条，当前共 $(hma_scope_count) 条）"
+    return 1
+  fi
+  echo "完成：scope 新增 $_n 条，已在 $_skip 条，失败 0 条，当前共 $(hma_scope_count) 条"
+  return 0
+}
+
+cmd_revert() {
+  _c=$(hma_cfg) || { echo "HMA 配置不存在"; return 1; }
+  [ -f "$_c$BAK" ] || { echo "没有备份可还原"; return 1; }
+  cp -f "$_c$BAK" "$_c"
+  hma_fix_perm "$_c"
+  rm -f "$_c$PRE" 2>/dev/null
+  echo "提示：还原的是「首次注入前」的整份配置，HMA 重启后生效"
+  echo "完成：已还原 黑名单 $(hma_blacklist_count) 条 / scope $(hma_scope_count) 条"
+  return 0
+}
+
+case "${1:-status}" in
+  status)  cmd_status ;;
+  list)    cmd_list ;;
+  apply)   shift; cmd_apply "${1:-}" ;;
+  scope)   shift; cmd_scope "${1:-auto}" ;;
+  prepare) shift; cmd_prepare "${1:-}" ;;
+  persist) cmd_persist ;;
+  revert)  cmd_revert ;;
+  json)   _c=$(hma_cfg) && { hma_json_check "$_c" && echo "JSON ok" || echo "JSON FAIL"; } ;;
+  *) echo "用法: hmafeed {status|list|apply [--force]|scope [--all|--dry-run|list]|prepare [--skip-launch]|persist|revert|json}"; exit 1 ;;
+esac

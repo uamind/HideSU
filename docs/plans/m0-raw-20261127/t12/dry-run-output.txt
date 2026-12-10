@@ -1,0 +1,66 @@
+==============================================================
+ HideSU v3.0.1 清机回归  DEV=7b9107fd  ZIP=dist/HideSU-3.0.1-rc.zip  DRY=1  FROM=backup
+ 备份/证据根目录：.backup/regression/20261127-154544
+==============================================================
+[15:45:44] [ok] adb_enabled 写路径自检零匹配（settings get 只读探针除外）
+[15:45:44] === 前置检查 ===
+[15:45:44] [ok] 设备在线且已开机
+[15:45:44] [ok] ADB 只读探针：adb_enabled=1（取证通道固有前提，全程只读）
+[15:45:44] [warn] 刷入包尚不存在：dist/HideSU-3.0.1-rc.zip（dry-run 继续打印）
+[15:45:44] === 阶段 1/5 备份 -> .backup/regression/20261127-154544 ===
+[15:45:44] [动作] 拉取真 keybox / 白名单生效文件 / target.txt / HMA config / pif 自定义（若有）/ t11 回滚物
+    [DRY] adb -s 7b9107fd pull '/data/adb/hidesu/config/keybox.xml' '.backup/regression/20261127-154544/hidesu-config-keybox.xml'
+    [DRY] adb -s 7b9107fd pull '/data/adb/hidesu/config/keybox_whitelist' '.backup/regression/20261127-154544/keybox_whitelist'
+    [DRY] adb -s 7b9107fd pull '/data/adb/tricky_store/target.txt' '.backup/regression/20261127-154544/target.txt'
+    [DRY] adb -s 7b9107fd pull '/data/adb/tricky_store/keybox.xml' '.backup/regression/20261127-154544/tricky-keybox.xml'
+    [DRY] adb -s 7b9107fd pull '/data/local/tmp/hs-v301/pre-snap/tricky_keybox.xml.pre' '.backup/regression/20261127-154544/pre-snap-tricky_keybox.xml.pre'
+    [DRY] adb -s 7b9107fd pull '/data/misc/hide_my_applist_nfyyfmewzbmaotym/config.json' '.backup/regression/20261127-154544/hma-config-hide_my_applist_nfyyfmewzbmaotym.json'
+    无 /data/adb/pif.json 自定义（走默认指纹）
+    无模块内 pif.json
+[15:45:45] [动作] 设备状态快照（modules/state/tee_status）
+    [DRY] adb -s 7b9107fd shell su -c 'ls /data/adb/modules/; echo ---; cat /data/adb/hidesu/state/stage 2>/dev/null; echo ---; cat /data/adb/tricky_store/tee_status 2>/dev/null'
+[15:45:45] [ok] 备份完成：.backup/regression/20261127-154544
+[15:45:45] === 阶段 2/5 清机 ===
+[15:45:45] [动作] 全部模块写 remove 标记（幂等）
+    [DRY] adb -s 7b9107fd shell su -c 'for m in /data/adb/modules/*/; do touch "$m/remove"; done; ls /data/adb/modules/ | wc -l'
+[15:45:45] [动作] 清 /data/adb/hidesu /data/adb/tricky_store /data/adb/teesim
+    [DRY] adb -s 7b9107fd shell su -c 'rm -rf /data/adb/hidesu /data/adb/tricky_store /data/adb/teesim; ls /data/adb/'
+[15:45:45] [动作] 清 /data/misc/hide_my_applist_*（先枚举防字面 glob）
+    [DRY] adb -s 7b9107fd shell su -c 'for d in $(ls -d /data/misc/hide_my_applist_* 2>/dev/null); do rm -rf "$d"; done; ls /data/misc/ | grep -c applist'
+[15:45:45] [动作] 清畸形字面花括号目录（mksh/busybox ash 花括号 bug 产物）
+    [DRY] adb -s 7b9107fd shell su -c 'rm -rf '/data/adb/hidesu/{state,logs,cache,backup,templates,lib,config}''
+[15:45:45] [动作] 卸载 HMA apk（幂等，未安装属预期）
+    [DRY] adb -s 7b9107fd shell su -c 'pm uninstall org.frknkrc44.hma_oss || echo [idem] not-installed'
+[15:45:45] [动作] 清 /data/local/tmp/hs-v301（t11 临时资产，pre-snap 已在阶段 1 备份）
+    [DRY] adb -s 7b9107fd shell su -c 'rm -rf /data/local/tmp/hs-v301'
+[15:45:45] [ok] 清机完成
+[15:45:45] === 阶段 3/5 刷入 dist/HideSU-3.0.1-rc.zip ===
+    [DRY] adb -s 7b9107fd push 'dist/HideSU-3.0.1-rc.zip' '/data/local/tmp/HideSU-3.0.1-rc.zip'
+[15:45:45] [动作] ksud module install
+    [DRY] adb -s 7b9107fd shell su -c '/data/adb/ksu/bin/ksud module install /data/local/tmp/HideSU-3.0.1-rc.zip'
+[15:45:45] [动作] 重启（full reboot；USB 调试设置不受影响，重启后 adbd 自动拉起）
+    [DRY] adb -s 7b9107fd shell su -c '/system/bin/reboot'
+[15:45:45] [等待] 设备重启并重枚举 USB（wait-boot <= 180 s）
+[15:45:45] [ok] boot_completed（等待 0s）
+[15:45:45] === 阶段 4/5 收敛 ===
+    [DRY] sleep 60（常规链窗口）
+    [DRY] adb shell su -c '/data/adb/modules/hidesu_oneshot/bin/hidesu stage run'
+    [DRY] 轮询 stage_last.json/stage 至 DONE 或 FAILED_AT（<= 1200 s，采样 boot_id 计重启）
+[15:45:45] === 阶段 5/5 验收（计划书 §5） ===
+PASS   V1  流水线终态  期望=STAGE=DONE  证据=verify-stage.txt
+PASS   V2  重启次数（全自动）  期望=<=2  证据=state REBOOT_COUNT=2
+PASS   V3  K 门禁（PB-02）  期望=keybox-ok  证据=ts gate=keybox-ok
+PASS   V4  ts keybox（PB-02/PB-04）  期望=真 keybox 白名单命中  证据=verify-ts-status.txt
+FAIL   V5  teesimfeed 覆盖检测器（PB-04）  期望=春秋不在 missing  证据=春秋在 missing 列表或覆盖 0
+PASS   V6a  HMA config 骨架键集（PB-03）  期望=configVersion/templates/scope 在位  证据=verify-hma-config.json
+PASS   V6b  HMA 黑名单含管理器（PB-03）  期望=org.frknkrc44.hma_oss 入黑名单  证据=verify-hma-config.json
+FAIL   V6c  HMA scope 含检测器（PB-03）  期望=scope 非空  证据=scope 为空对象
+PASS   V7  HMA config 权限（PB-03）  期望=system:system 0600  证据=-rw------- system:system
+FAIL   V8  selfcheck 评分（USB 项剔除口径）  期望=>=90  证据=score=74
+PASS   V9  USB 调试未被关闭（只读探针）  期望=adb_enabled=1  证据=settings get 探针
+MANUAL V10  春秋异常 <=1 项（仅 USB 固有项）  （人工目视：春秋复扫后回填）
+HideSU v3.0.1 清机回归验收表（2026-11-27-15:45:52）
+PASS=8 FAIL=3 MANUAL=1
+[15:45:52] [dry-run] 验收预演含 FAIL 项——当前设备为部署后状态而非 t8 清机后状态，属预期；实际执行以清机后断言为准
+[15:45:52] [ok] 验收完成（春秋项待人工回填）
+[15:45:52] === 全部阶段完成（DRY=1）===

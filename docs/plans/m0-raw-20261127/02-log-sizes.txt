@@ -1,0 +1,13 @@
+total 38
+drwxrwxrwx 2 root root  3452 2026-11-27 14:22 .
+drwxr-xr-x 9 root root  3452 2026-11-27 14:41 ..
+-rw-rw-rw- 1 root root  3211 2026-11-27 14:20 deps.log
+-rw-rw-rw- 1 root root 13465 2026-11-27 14:41 hidesu.log
+-rw-r--r-- 1 root root  3392 2026-11-27 14:21 stage-run.log
+-rw-rw-rw- 1 root root  6271 2026-11-27 14:22 stage.log
+---
+     27 /data/adb/hidesu/logs/deps.log
+    150 /data/adb/hidesu/logs/hidesu.log
+     27 /data/adb/hidesu/logs/stage-run.log
+     52 /data/adb/hidesu/logs/stage.log
+    256 total

@@ -1,0 +1,90 @@
+===now===
+Mon Nov 30 10:14:36 CST 2026
+ 10:14:36 up 2 min,  0 users,  load average: 13.29, 6.45, 2.51
+5462232e-9342-4c99-af72-1e271672159a
+===stage===
+KMI=android15-6.6
+REBOOT_ATTEMPTS_S1=1
+ZYGISK_GATE=open
+FAILED_AT=
+FAILED_REASON=
+REBOOT_ATTEMPTS_S2=1
+REBOOT_STEPS=soft
+LAST_RESUME_FROM=S2
+LAST_RESUME_RESULT=partial
+LAST_RESUME_TO=S2
+LAST_RESUME_TS=1796004345
+LAST_RESUME_AT=2026-11-30 10:05:45
+S2_KEYBOX=ok
+S2_PARTIAL=0
+S2_PARTIAL_REASON=
+PIPELINE_TO=S5
+PENDING_PROOF_REBOOT=0
+PROOF_REBOOT_AT=1796004543
+PENDING_REBOOT=1
+PENDING_STAGE=S4
+PENDING_BOOT=3cea196f-5e11-4fb0-920a-b669dcf59774|1796004277.3391
+REBOOT_ATTEMPTS_S4=1
+REBOOT_LAST_STAGE=S4
+REBOOT_LAST_RANK=3
+REBOOT_COUNT=3
+MISSING=
+REBOOT_MODE=soft
+FG_STATE=loaded
+SCORE=93
+STAGE_STATUS=done
+STAGE=DONE
+LAST_TS=1796004561
+PIPELINE_ON=0
+SERVICE_GEN=1796004723.3411
+FAST_BOOT_COUNT=0
+BOOT_LAST_TS=1796004731
+BOOT_LAST_RANK=7
+===hidesu-log-tail===
+2026-11-30 10:09:04 [info] 重启: 起点 soft / 降级链 soft>full>force / 单档等待 60 秒
+2026-11-30 10:09:04 [info]   [perms] -rw------- system:system
+2026-11-30 10:09:04 [info] 重启: [1] soft -> /data/adb/ksu/bin/ksud soft-reboot
+2026-11-30 10:09:04 [info] 重启: soft 已下发，等待生效 (<= 60 秒)
+2026-11-30 10:09:04 [info] 重启: soft 已生效 (steps=soft)
+2026-11-30 10:09:04 [info] 重启协调: 已下发重启，开机后由 service.sh 续跑 S3
+2026-11-30 10:09:05 [info] ===== stage S3 结束: done (next=S4) =====
+2026-11-30 10:09:05 [info] ===== stage S4 开始 (dry_run=0) =====
+2026-11-30 10:09:05 [info]   [ko] android15-6.6_arm64_fgetpriority.ko
+2026-11-30 10:09:05 [info]   [load] 加载成功: android15-6.6_arm64_fgetpriority.ko
+2026-11-30 10:09:05 [info] post-fs-data: 启动
+2026-11-30 10:09:05 [info]   [dmesg] fgetpriority: init: ok
+2026-11-30 10:09:05 [info] post-fs-data: 属性层已写入
+2026-11-30 10:09:05 [info]   [persist] service.sh 每次开机重载
+2026-11-30 10:09:06 [info] selharden: sus_path 新增=0 已存在=11 跳过=7 失败=0 不支持=1 覆盖=11/11 bootconfig=ok open_redirect=off verdict=on
+2026-11-30 10:09:06 [info] post-fs-data: selharden 已提前下发
+2026-11-30 10:09:06 [info] ===== stage S4 结束: done (next=S5) =====
+2026-11-30 10:09:06 [info] ===== stage S5 开始 (dry_run=0) =====
+2026-11-30 10:09:06 [info] ===== HideSU apply 开始 =====
+2026-11-30 10:09:06 [info] 跳过可选组件: LSPosed (Zygisk)（会注册 lsposed_file 类型，实测触发异常模块项）
+2026-11-30 10:09:06 [info] service: 等待开机完成
+2026-11-30 10:09:07 [info] SUSFS 层: 已遮蔽 6 条路径
+2026-11-30 10:09:09 [info] selharden: sus_path 新增=0 已存在=11 跳过=7 失败=0 不支持=1 覆盖=11/11 bootconfig=ok open_redirect=off verdict=on
+2026-11-30 10:09:09 [info] 挂载层: Zygisk-Assistant 已启用（denylist 强制卸载）
+2026-11-30 10:09:09 [info] 挂载层: Zygisk-Next 已就绪
+2026-11-30 10:09:09 [info] 属性层: 成功 10 项 / 失败 0 项
+2026-11-30 10:09:09 [info] 完整性层: TrickyStore target.txt 已写入目标: com.chunqiunativecheck
+2026-11-30 10:09:09 [info] 应用层: HMA 已安装，模板已生成: /data/adb/hidesu/templates/hma-whitelist.txt
+2026-11-30 10:09:09 [info] 完整性层: PlayIntegrityFork 已安装
+2026-11-30 10:09:10 [info] ===== apply 完成 =====
+2026-11-30 10:09:10 [info]   [apply] OK deps=on (9/9) susfs=on mount=on props=on apps=on integrity=on
+2026-11-30 10:09:18 [info] service: boot_completed (等待 60s)
+2026-11-30 10:09:19 [info]   [check] 评分 93/100（root 视角，最终裁决以检测器实测为准）
+2026-11-30 10:09:20 [info] ===== stage S5 结束: done (next=DONE) =====
+1970-03-23 07:03:23 [info] post-fs-data: 启动
+1970-03-23 07:03:23 [info] post-fs-data: 属性层已写入
+1970-03-23 07:03:24 [info] selharden: sus_path 新增=0 已存在=11 跳过=7 失败=0 不支持=1 覆盖=11/11 bootconfig=ok open_redirect=off verdict=on
+1970-03-23 07:03:24 [info] post-fs-data: selharden 已提前下发
+2026-11-30 10:12:03 [info] service: 等待开机完成
+2026-11-30 10:12:11 [info] service: boot_completed (等待 40s)
+===stage-log===
+===lsmod===
+===conf===
+AUTO_APPLY=1          # 开机自动接管
+STAGE_RESUME=1        # 开机自动续跑被重启中断的阶段（service.sh 用；0=不续跑）
+STAGE_AUTO_CONTINUE=1 # 续跑时按 PIPELINE_TO 继续跑完剩余阶段（一条命令跨重启）
+===FORESNIC_DONE===

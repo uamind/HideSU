@@ -1,0 +1,150 @@
+1970-03-20 11:07:23 [info] post-fs-data: 启动
+1970-03-20 11:07:23 [info] post-fs-data: 属性层已写入
+1970-03-20 11:07:23 [info] selharden: sus_path 新增=10 已存在=0 跳过=7 失败=0 不支持=1 覆盖=10/10 bootconfig=ok open_redirect=off verdict=on
+1970-03-20 11:07:23 [info] post-fs-data: selharden 已提前下发
+2026-11-27 14:16:05 [info] service: 等待开机完成
+2026-11-27 14:16:13 [info] service: boot_completed (等待 40s)
+2026-11-27 14:16:13 [info] service: depfetch ensure-bg -> started /data/adb/hidesu/logs/deps.log
+2026-11-27 14:16:14 [info] service: SUSFS 遮蔽已重新下发
+2026-11-27 14:16:14 [info] 下载[zygisk-next] <- https://ghfast.top/https://github.com/Dr-TSNG/ZygiskNext/releases/download/v1.5.3/Zygisk-Next-1.5.3-880-22a1bf5-release.zip
+2026-11-27 14:16:15 [info] selharden: sus_path 新增=0 已存在=10 跳过=7 失败=0 不支持=1 覆盖=10/10 bootconfig=ok open_redirect=off verdict=on
+2026-11-27 14:16:15 [info] service: selharden 已下发（state=on）
+2026-11-27 14:16:15 [info] service: teesimfeed apps -> skip：TEESim 未安装
+2026-11-27 14:16:16 [info] service: fgetpriority -> 加载成功: android15-6.6_arm64_fgetpriority.ko
+2026-11-27 14:16:19 [info] service: 自检评分 65/100
+2026-11-27 14:16:22 [info] 校验通过[zygisk-next] sha256=186a0a26c9fcb895af1954b42de831433c23d72d1bd0758b986069154359db67
+2026-11-27 14:18:21 [info] 已刷入模块: Zygisk Next 1.5.3
+2026-11-27 14:18:22 [info] 下载[tricky-store] <- https://ghfast.top/https://github.com/5ec1cff/TrickyStore/releases/download/1.4.1/Tricky-Store-v1.4.1-245-72b2e84-release.zip
+2026-11-27 14:18:26 [info] 校验通过[tricky-store] sha256=2f5e73fcba0e4e43b6e96b38f333cbe394873e3a81cf8fe1b831c2fbd6c46ea9
+2026-11-27 14:18:28 [info] 已刷入模块: Tricky Store v1.4.1
+2026-11-27 14:18:28 [info] 下载[teesimulator] <- https://ghfast.top/https://github.com/JingMatrix/TEESimulator/releases/download/canary-76/TEESimulator-v4.0-76-06f9f2e-Release.zip
+2026-11-27 14:18:35 [info] 校验通过[teesimulator] sha256=eb9af65a50f44bb4c887aeee7a2c110988cd54835ce80667488d09957aa3b376
+2026-11-27 14:18:48 [info] 已刷入模块: TEESimulator canary-76
+2026-11-27 14:18:48 [info] 下载[pif] <- https://ghfast.top/https://github.com/osm0sis/PlayIntegrityFork/releases/download/v19/PlayIntegrityFork-v19.zip
+2026-11-27 14:18:51 [info] 校验通过[pif] sha256=83b4d5f32743805c5b5a69361d73b8ab9c095325e24f20711afa1abea837b58f
+2026-11-27 14:18:59 [info] 已刷入模块: Play Integrity Fork v19
+2026-11-27 14:18:59 [info] 下载[hma-oss-zygisk] <- https://ghfast.top/https://github.com/frknkrc44/HMA-OSS/releases/download/oss-177/HMA-OSS-ZYGISK-oss-177-release.zip
+2026-11-27 14:19:03 [info] 校验通过[hma-oss-zygisk] sha256=fad6d3224398f09ad2fbbd52ee5328b9b38fc6ad65d751cb6a8e8acfec1fd770
+2026-11-27 14:19:20 [info] 已刷入模块: HMA-OSS Zygisk oss-177
+2026-11-27 14:19:21 [info] 下载[zygisk-assistant] <- https://ghfast.top/https://github.com/snake-4/Zygisk-Assistant/releases/download/v2.1.4/Zygisk-Assistant-v2.1.4-1013f8a-release.zip
+2026-11-27 14:19:24 [info] 校验通过[zygisk-assistant] sha256=9eca30a269dc676a66f67a9339185dee55cccd47dc1fc8eeea5416124626d67a
+2026-11-27 14:19:32 [info] 已刷入模块: Zygisk Assistant v2.1.4
+2026-11-27 14:19:32 [info] 跳过可选组件: LSPosed (Zygisk)（会注册 lsposed_file 类型，实测触发异常模块项）
+2026-11-27 14:19:33 [info] 变体[pathmask] android15-6.6 -> https://github.com/Andrea-lyz/LKM-PathMask/releases/download/v2.8.3/android15-6.6_pathmask-ksu.zip
+2026-11-27 14:19:33 [info] 下载[pathmask] <- https://ghfast.top/https://github.com/Andrea-lyz/LKM-PathMask/releases/download/v2.8.3/android15-6.6_pathmask-ksu.zip
+2026-11-27 14:19:36 [info] 校验通过[pathmask] sha256=d44fc93aafd9a2a65766c3f3c747efea767f21118644b36d9e2552ed74b50260
+2026-11-27 14:19:39 [info] 已刷入模块: PathMask 路径遮罩 2.8.3
+2026-11-27 14:19:39 [info] 下载[hybrid-mount] <- https://ghfast.top/https://github.com/Hybrid-Mount/meta-hybrid_mount/releases/download/v6.2.6/Hybrid-Mount-6.2.6-2168.zip
+2026-11-27 14:19:45 [info] 校验通过[hybrid-mount] sha256=c2c91d098bf8f502ba9429b41dbb8b93e1e3685452d78fda204f837e2b2a7172
+2026-11-27 14:20:00 [info] 已刷入模块: Hybrid Mount 6.2.6
+2026-11-27 14:21:47 [info] ===== stage S0 开始 (dry_run=0) =====
+2026-11-27 14:21:47 [info]   [kmi] android15-6.6 (ko 已内置)
+2026-11-27 14:21:48 [info]   [env] kernelsu / ksu ksud 3.4.2-198-g7ccf6147 (uapi: 6) / android 16 / aarch64
+2026-11-27 14:21:48 [info]   [susfs] v2.4.0
+2026-11-27 14:21:48 [warn]   [zygisk] 当前 pending_reboot (留待 S1 处理)
+2026-11-27 14:21:48 [info]   [backup:/data/adb/tricky_store/target.txt] /data/adb/tricky_store/target.txt.hidesu-bak
+2026-11-27 14:21:48 [info]   [backup:/data/adb/tricky_store/keybox.xml] /data/adb/tricky_store/keybox.xml.hidesu-bak
+2026-11-27 14:21:48 [info]   [backup:/data/adb/modules/playintegrityfix/pif.json] 不存在，无需备份
+2026-11-27 14:21:48 [info]   [backup:/data/adb/pif.json] 不存在，无需备份
+2026-11-27 14:21:48 [info] ===== stage S0 结束: done (next=S1) =====
+2026-11-27 14:21:49 [info] ===== stage S1 开始 (dry_run=0) =====
+2026-11-27 14:21:49 [warn]   [state] Zygisk 未注入：pending_reboot
+2026-11-27 14:21:49 [info] 已安装，跳过: Zygisk Next
+2026-11-27 14:21:49 [info]   [install:zygisk-next] 已就位 (1.5.3)
+2026-11-27 14:21:49 [warn]   [verify] 待重启: Zygisk Next 已装但未注入，需重启 #1 后重跑 S1
+2026-11-27 14:21:49 [info] ===== stage S1 结束: reboot_required (next=S1) =====
+2026-11-27 14:21:50 [info] 重启: 起点 soft / 降级链 soft>full>force / 单档等待 10 秒
+2026-11-27 14:21:50 [info] 重启: [1] soft -> /data/adb/ksu/bin/ksud soft-reboot
+2026-11-27 14:21:50 [info] 重启: soft 已下发，等待生效 (<= 10 秒)
+2026-11-27 14:21:50 [info] 重启: soft 已生效 (steps=soft)
+2026-11-27 14:21:50 [info] 重启协调: 已下发重启，开机后由 service.sh 续跑 S1
+2026-11-27 14:21:51 [info] post-fs-data: 启动
+2026-11-27 14:21:51 [info] post-fs-data: 属性层已写入
+2026-11-27 14:21:52 [info] selharden: sus_path 新增=0 已存在=10 跳过=7 失败=0 不支持=1 覆盖=10/10 bootconfig=ok open_redirect=off verdict=on
+2026-11-27 14:21:52 [info] post-fs-data: selharden 已提前下发
+2026-11-27 14:21:53 [info] service: 等待开机完成
+2026-11-27 14:22:01 [info] service: boot_completed (等待 40s)
+2026-11-27 14:22:01 [info] service: 检测到待续跑阶段 S1 (重启已完成，boot_id 已变)
+2026-11-27 14:22:01 [info] stage resume: 续跑 S1 (重启已完成, boot_id 已变)
+2026-11-27 14:22:01 [info] ===== stage S1 开始 (dry_run=0) =====
+2026-11-27 14:22:01 [info]   [verify] Zygisk 已注入（live）
+2026-11-27 14:22:01 [info] ===== stage S1 结束: done (next=S2) =====
+2026-11-27 14:22:01 [info] ===== stage S2 开始 (dry_run=0) =====
+2026-11-27 14:22:01 [info] 已安装，跳过: Tricky Store
+2026-11-27 14:22:01 [info]   [install:tricky-store] 已就位 (v1.4.1)
+2026-11-27 14:22:01 [info]   [ts_enable] 启用：已删除 disable 标记（重启后生效）
+2026-11-27 14:22:01 [warn]   [keybox] 待重启: 已删除 disable 标记启用 TrickyStore，需重启 #2 后才能生成 keybox.xml
+2026-11-27 14:22:01 [info]   [install:teesimulator] 跳过: keybox 待重启 #2 生成，TEESim 稍后复核（D-12：步骤 5-6 继续执行）
+2026-11-27 14:22:01 [info] 已安装，跳过: Play Integrity Fork
+2026-11-27 14:22:01 [info]   [install:pif] 已就位 (v19)
+2026-11-27 14:22:02 [info]   [pif_fingerprint] 完成：PIF 指纹已注入（来源=default）
+2026-11-27 14:22:02 [info]   [target] 完成：target.txt 7 行（新增 2）
+2026-11-27 14:22:02 [warn]   [reboot] 待重启: PIF/piffeed/targets 已执行，置 PENDING_REBOOT/PENDING_STAGE=S2 等重启 #2 复核 keybox
+2026-11-27 14:22:02 [info] ===== stage S2 结束: reboot_required (next=S2) =====
+2026-11-27 14:22:02 [info] 重启: 起点 soft / 降级链 soft>full>force / 单档等待 10 秒
+2026-11-27 14:22:02 [info] 重启: [1] soft -> /data/adb/ksu/bin/ksud soft-reboot
+2026-11-27 14:22:02 [info] 重启: soft 已下发，等待生效 (<= 10 秒)
+2026-11-27 14:22:02 [info] 重启: soft 已生效 (steps=soft)
+2026-11-27 14:22:02 [info] 重启协调: 已下发重启，开机后由 service.sh 续跑 S2
+2026-11-27 14:22:02 [info] service: 阶段续跑 S1 -> done (现 STAGE=S1)
+2026-11-27 14:22:03 [info] post-fs-data: 启动
+2026-11-27 14:22:03 [info] post-fs-data: 属性层已写入
+2026-11-27 14:22:03 [info] selharden: sus_path 新增=0 已存在=10 跳过=7 失败=0 不支持=1 覆盖=10/10 bootconfig=ok open_redirect=off verdict=on
+2026-11-27 14:22:03 [info] post-fs-data: selharden 已提前下发
+2026-11-27 14:22:04 [info] service: 等待开机完成
+2026-11-27 14:22:10 [info] service: boot_completed (等待 30s)
+2026-11-27 14:22:11 [info] service: 检测到待续跑阶段 S2 (重启已完成，boot_id 已变)
+2026-11-27 14:22:11 [info] stage resume: 续跑 S2 (重启已完成, boot_id 已变)
+2026-11-27 14:22:11 [info] ===== stage S2 开始 (dry_run=0) =====
+2026-11-27 14:22:11 [info] 已安装，跳过: Tricky Store
+2026-11-27 14:22:11 [info]   [install:tricky-store] 已就位 (v1.4.1)
+2026-11-27 14:22:11 [info]   [ts_enable] 已启用：无 disable 标记
+2026-11-27 14:22:11 [warn]   [keybox] 失败: keybox sha256 未命中白名单 —— 正在使用软件 keybox（K 门禁降级 partial，F2 继续不装 TEESim）
+2026-11-27 14:22:11 [info]   [install:teesimulator] 跳过: 软件 keybox（未命中白名单），跳过 TEESim（F2：S2_PARTIAL 不中断）
+2026-11-27 14:22:11 [info] 已安装，跳过: Play Integrity Fork
+2026-11-27 14:22:11 [info]   [install:pif] 已就位 (v19)
+2026-11-27 14:22:13 [info]   [pif_fingerprint] 完成：PIF 指纹已注入（来源=default）
+2026-11-27 14:22:13 [info]   [target] 已是最新：target.txt 7 行（无新增）
+2026-11-27 14:22:13 [info]   [reboot] 证明链待重启生效：S3 的重启 #3 一并覆盖（PENDING_REBOOT 不置位）
+2026-11-27 14:22:14 [info] ===== stage S2 结束: partial (next=S3) =====
+2026-11-27 14:22:14 [info] ===== stage S3 开始 (dry_run=0) =====
+2026-11-27 14:22:14 [info] 已安装，跳过: HMA-OSS Zygisk
+2026-11-27 14:22:14 [info]   [install:hma-oss-zygisk] 已就位 (oss-177)
+2026-11-27 14:22:14 [info]   [reboot] Zygisk 已生效，无需额外重启
+2026-11-27 14:22:44 [warn]   [launch] 失败: 30s 内未出现 /data/misc/hide_my_applist_*，需手动打开一次 HMA-OSS
+2026-11-27 14:22:44 [info]   [blacklist] 跳过: HMA 配置未初始化
+2026-11-27 14:22:44 [info]   [scope] 跳过: HMA 配置未初始化
+2026-11-27 14:22:45 [info] ===== stage S3 结束: partial (next=S4) =====
+2026-11-27 14:22:45 [info] ===== stage S4 开始 (dry_run=0) =====
+2026-11-27 14:22:45 [info]   [ko] android15-6.6_arm64_fgetpriority.ko
+2026-11-27 14:22:45 [info]   [load] 已加载（patch 式挂载，重启前保持）
+2026-11-27 14:22:45 [info]   [dmesg] fgetpriority: init: ok
+2026-11-27 14:22:45 [info]   [persist] service.sh 每次开机重载
+2026-11-27 14:22:45 [info] ===== stage S4 结束: done (next=S5) =====
+2026-11-27 14:22:45 [info] ===== stage S5 开始 (dry_run=0) =====
+2026-11-27 14:22:45 [info] ===== HideSU apply 开始 =====
+2026-11-27 14:22:45 [info] 跳过可选组件: LSPosed (Zygisk)（会注册 lsposed_file 类型，实测触发异常模块项）
+2026-11-27 14:22:46 [info] SUSFS 层: 已遮蔽 6 条路径
+2026-11-27 14:22:46 [info] selharden: sus_path 新增=0 已存在=10 跳过=7 失败=0 不支持=1 覆盖=10/10 bootconfig=ok open_redirect=off verdict=on
+2026-11-27 14:22:46 [info] 挂载层: Zygisk-Assistant 已启用（denylist 强制卸载）
+2026-11-27 14:22:46 [info] 挂载层: Zygisk-Next 已就绪
+2026-11-27 14:22:47 [info] 属性层: 成功 10 项 / 失败 0 项
+2026-11-27 14:22:47 [info] 完整性层: TrickyStore target.txt 已写入目标: com.chunqiunativecheck
+2026-11-27 14:22:47 [warn] 应用层: HMA 未安装，App 列表遮蔽待补齐
+2026-11-27 14:22:47 [info] 完整性层: PlayIntegrityFork 已安装
+2026-11-27 14:22:51 [info] ===== apply 完成 =====
+2026-11-27 14:22:51 [info]   [apply] OK deps=on (9/9) susfs=on mount=on props=on apps=partial integrity=on
+2026-11-27 14:22:56 [info]   [check] 评分 72/100（root 视角，最终裁决以检测器实测为准）
+2026-11-27 14:22:56 [info] ===== stage S5 结束: done (next=DONE) =====
+2026-11-27 14:22:56 [info] service: 阶段续跑 S2 -> partial (现 STAGE=DONE)
+2026-11-27 14:41:50 [info] ===== HideSU apply 开始 =====
+2026-11-27 14:41:50 [info] 跳过可选组件: LSPosed (Zygisk)（会注册 lsposed_file 类型，实测触发异常模块项）
+2026-11-27 14:41:51 [info] SUSFS 层: 已遮蔽 6 条路径
+2026-11-27 14:41:53 [info] selharden: sus_path 新增=0 已存在=10 跳过=7 失败=0 不支持=1 覆盖=10/10 bootconfig=ok open_redirect=off verdict=on
+2026-11-27 14:41:54 [info] 挂载层: Zygisk-Assistant 已启用（denylist 强制卸载）
+2026-11-27 14:41:54 [info] 挂载层: Zygisk-Next 已就绪
+2026-11-27 14:41:54 [info] 属性层: 成功 10 项 / 失败 0 项
+2026-11-27 14:41:54 [info] 完整性层: TrickyStore target.txt 已写入目标: com.chunqiunativecheck
+2026-11-27 14:41:55 [warn] 应用层: HMA 未安装，App 列表遮蔽待补齐
+2026-11-27 14:41:55 [info] 完整性层: PlayIntegrityFork 已安装
+2026-11-27 14:41:55 [info] ===== apply 完成 =====

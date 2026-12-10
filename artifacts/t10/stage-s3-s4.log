@@ -1,0 +1,18 @@
+阶段流水线: S3 -> S4 (dry_run=0, B1 全自动重启)
+---- 执行 S3 ----
+2026-12-01 11:24:20 [info]   [launch] 配置已就绪：/data/misc/hide_my_applist_ggfraepcwzvmyytx（config.json 在，跳过锚点等待）
+2026-12-01 11:24:22 [info]   [blacklist] 完成：本次注入 0 条，黑名单现有 4 条
+2026-12-01 11:28:00 [info]   [scope] 完成：scope 新增 480 条，已在 196 条，失败 0 条，当前共 0 条
+2026-12-01 11:28:12 [info]   [persist] 完成：注入项持久（黑名单 4 条 / scope 0 条，3s 复查）
+2026-12-01 11:28:12 [info]   [perms] -rw------- system:system
+2026-12-01 11:28:14 [warn]   [reboot] 待重启: 证明链补偿：S2 登记的待重启生效在此真实发生（重启后 resume 至 S4/S5）
+2026-12-01 11:28:15 [info] ===== stage S3 结束: reboot_required (next=S3) =====
+{"ok":true,"stage":"S3","status":"reboot_required","dry_run":false,"next":"S3","failed":"","skipped":"","missing":[],"steps":[{"name":"install:hma-oss-zygisk","status":"ok","detail":"已就位 (oss-177)"},{"name":"reboot","status":"ok","detail":"Zygisk 已生效，无需额外重启"},{"name":"launch","status":"ok","detail":"配置已就绪：/data/misc/hide_my_applist_ggfraepcwzvmyytx（config.json 在，跳过锚点等待）"},{"name":"blacklist","status":"ok","detail":"完成：本次注入 0 条，黑名单现有 4 条"},{"name":"scope","status":"ok","detail":"完成：scope 新增 480 条，已在 196 条，失败 0 条，当前共 0 条"},{"name":"persist","status":"ok","detail":"完成：注入项持久（黑名单 4 条 / scope 0 条，3s 复查）"},{"name":"perms","status":"ok","detail":"-rw------- system:system"},{"name":"reboot","status":"reboot_required","detail":"证明链补偿：S2 登记的待重启生效在此真实发生（重启后 resume 至 S4/S5）"}],"state":{"stage":"S3","next":"S4","pending_reboot":1,"pending_stage":"S4","failed_at":"","zygisk_gate":"open","kmi":"android13-5.15","score":"","s2_partial":1,"s2_keybox":"partial"},"ts":1796095695}
+   => S3 reboot_required
+  需要重启（第 3 / 5 次）：soft:/data/adb/ksu/bin/ksud soft-reboot
+2026-12-01 11:28:16 [info] 重启: 策略 soft-only / 单档等待 60 秒 / 最多重发 2 次（不降级完整重启）
+2026-12-01 11:28:17 [info] 重启: [1/2] soft -> /data/adb/ksu/bin/ksud soft-reboot
+2026-12-01 11:28:17 [info] 重启: soft 已下发，等待生效 (<= 60 秒)
+2026-12-01 11:28:17 [info] 重启: soft 已生效 (steps=soft)
+2026-12-01 11:28:17 [info] 重启协调: 已下发重启，开机后由 service.sh 续跑 S3
+阶段流水线结束: 当前 S3 / 下一阶段 S4 / 重启已用 3/5

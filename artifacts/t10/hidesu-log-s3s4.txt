@@ -1,0 +1,43 @@
+2026-12-01 10:14:10 [info] 已安装，跳过: Play Integrity Fork
+2026-12-01 10:14:10 [info]   [install:pif] 已就位 (v19)
+2026-12-01 10:14:14 [info]   [pif_fingerprint] 完成：PIF 指纹已注入（来源=default）
+2026-12-01 10:14:14 [info]   [target] 已是最新：target.txt 7 行（无新增）
+2026-12-01 10:14:14 [info]   [reboot] 证明链待重启生效：已登记 PENDING_PROOF_REBOOT，S3 结束时补偿重启真实发生（t4 方案 A）
+2026-12-01 10:14:16 [info] ===== stage S2 结束: partial (next=S3) =====
+2026-12-01 10:14:16 [info] ===== stage S3 开始 (dry_run=0) =====
+2026-12-01 10:14:16 [info] 已安装，跳过: HMA-OSS Zygisk
+2026-12-01 10:14:16 [info]   [install:hma-oss-zygisk] 已就位 (oss-177)
+2026-12-01 10:14:17 [info]   [reboot] Zygisk 已生效，无需额外重启
+2026-12-01 10:14:17 [info]   [launch] 配置已就绪：/data/misc/hide_my_applist_ggfraepcwzvmyytx（config.json 在，跳过锚点等待）
+2026-12-01 10:14:18 [info]   [blacklist] 完成：本次注入 0 条，黑名单现有 4 条
+2026-12-01 11:23:20 [info] 可选依赖，默认不装: pathmask (config OPTIONAL_DEPS=1 才装)
+2026-12-01 11:24:18 [info] ===== stage S3 开始 (dry_run=0) =====
+2026-12-01 11:24:19 [info] 已安装，跳过: HMA-OSS Zygisk
+2026-12-01 11:24:19 [info]   [install:hma-oss-zygisk] 已就位 (oss-177)
+2026-12-01 11:24:20 [info]   [reboot] Zygisk 已生效，无需额外重启
+2026-12-01 11:24:20 [info]   [launch] 配置已就绪：/data/misc/hide_my_applist_ggfraepcwzvmyytx（config.json 在，跳过锚点等待）
+2026-12-01 11:24:22 [info]   [blacklist] 完成：本次注入 0 条，黑名单现有 4 条
+2026-12-01 11:27:59 [info]   [scope] 完成：scope 新增 480 条，已在 196 条，失败 0 条，当前共 0 条
+2026-12-01 11:28:12 [info]   [persist] 完成：注入项持久（黑名单 4 条 / scope 0 条，3s 复查）
+2026-12-01 11:28:12 [info]   [perms] -rw------- system:system
+2026-12-01 11:28:14 [warn]   [reboot] 待重启: 证明链补偿：S2 登记的待重启生效在此真实发生（重启后 resume 至 S4/S5）
+2026-12-01 11:28:15 [info] ===== stage S3 结束: reboot_required (next=S3) =====
+2026-12-01 11:28:16 [info] 重启: 策略 soft-only / 单档等待 60 秒 / 最多重发 2 次（不降级完整重启）
+2026-12-01 11:28:17 [info] 重启: [1/2] soft -> /data/adb/ksu/bin/ksud soft-reboot
+2026-12-01 11:28:17 [info] 重启: soft 已下发，等待生效 (<= 60 秒)
+2026-12-01 11:28:17 [info] 重启: soft 已生效 (steps=soft)
+2026-12-01 11:28:17 [info] 重启协调: 已下发重启，开机后由 service.sh 续跑 S3
+2026-12-01 11:28:20 [info] post-fs-data: 启动
+2026-12-01 11:28:20 [info] post-fs-data: 属性层已写入
+2026-12-01 11:28:22 [info] service: 等待开机完成
+2026-12-01 11:28:39 [info] service: boot_completed (等待 90s)
+2026-12-01 11:28:39 [info] service: 续跑判定 stage_file=yes resume_cfg=1 should=yes seen=1
+2026-12-01 11:28:40 [info] service: 检测到待续跑阶段 S4 (重启已完成，boot_id 已变)
+2026-12-01 11:28:40 [info] stage resume: 续跑 S4 (重启已完成, boot_id 已变)
+2026-12-01 11:28:40 [info] ===== stage S4 开始 (dry_run=0) =====
+2026-12-01 11:28:40 [info]   [install:fgetpriority] 已就位
+2026-12-01 11:28:41 [info]   [load] 官方模块 service.sh 加载成功（kallsyms 参数 + 热重载）
+2026-12-01 11:28:41 [info]   [dmesg] fgetpriority 已加载（lsmod 确认）
+2026-12-01 11:28:41 [info] ===== stage S4 结束: done (next=S5) =====
+2026-12-01 11:28:45 [info] service: fgetpriority 重载（resume 分支）-> 加载成功: android13-5.15_arm64_fgetpriority.ko
+2026-12-01 11:28:45 [info] service: 阶段续跑 S4 -> done (现 STAGE=S4)

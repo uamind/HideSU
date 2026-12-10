@@ -1,0 +1,5 @@
+64c02acec45644eb780b2a23f27c800b338303ca24c12904d1fd72546b2e0987  /data/adb/hidesu/config/keybox.xml
+total 22
+drwxrwxrwx  2 root root  3452 2026-11-27 15:31 .
+drwxr-xr-x 10 root root  3452 2026-11-27 15:31 ..
+-rw-r--r--  1 root root 13107 2026-11-27 15:31 keybox.xml

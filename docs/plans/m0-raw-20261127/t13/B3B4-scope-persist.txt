@@ -1,0 +1,11 @@
+===B3-scope===
+HMA 配置   : /data/misc/hide_my_applist_nfyyfmewzbmaotym/config.json
+scope 模板 : /data/adb/modules/hidesu_oneshot/config/hma_scope.tmpl
+  + 注入 scope: com.chunqiunativecheck
+  + 注入 scope: com.zhenxi.hunter
+提示：HMA zygisk 后端按 fork 读配置，重启检测器（或重启设备）后生效
+完成：scope 新增 2 条，已在 0 条，失败 0 条，当前共 2 条
+rc=0
+===B4-persist===
+完成：注入项持久（黑名单 2 条 / scope 2 条，3s 复查）
+rc=0

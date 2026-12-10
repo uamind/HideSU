@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="aurora">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<title>HideSU · 一键隐身</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  /* 依赖安装进度条（doc19 §7.3 方案 C）——由 app.js 在安装期间驱动 */
+  .dep-progress { margin-top: 12px; padding: 10px 14px; border-radius: 12px;
+    background: rgba(127, 127, 127, .12); font-size: 12px; }
+  .dep-progress-head { display: flex; justify-content: space-between; gap: 10px; margin-bottom: 6px; opacity: .85; }
+  .dep-progress-track { height: 6px; border-radius: 3px; background: rgba(127, 127, 127, .25); overflow: hidden; }
+  .dep-progress-track i { display: block; height: 100%; width: 0%; background: #34d399; transition: width .4s ease; }
+  .dep-progress.fail .dep-progress-track i { background: #f87171; }
+</style>
+</head>
+<body>
+<svg class="sprite" aria-hidden="true">
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 2.6 4.5 5.6v6c0 4.6 3.1 8.6 7.5 9.8 4.4-1.2 7.5-5.2 7.5-9.8v-6L12 2.6Z" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8.6 12.1l2.3 2.3 4.5-4.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+  <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13.4 2 5.6 13.2h5L9.9 22l8-11.4h-5.1L13.4 2Z" fill="currentColor"/></symbol>
+  <symbol id="i-box" viewBox="0 0 24 24"><path d="M12 3 3.8 7.2v9.6L12 21l8.2-4.2V7.2L12 3Z" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M3.8 7.2 12 11.5l8.2-4.3M12 21v-9.5" fill="none" stroke="currentColor" stroke-width="1.5"/></symbol>
+  <symbol id="i-scan" viewBox="0 0 24 24"><path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5A1.5 1.5 0 0 1 18.5 20H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M4 12h16" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
+  <symbol id="i-cog" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M12 2.8v2.4M12 18.8v2.4M4.6 7.5l2 1.2M17.4 15.3l2 1.2M4.6 16.5l2-1.2M17.4 8.7l2-1.2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M4.5 12.5 9.5 17.5 19.5 6.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3.6 21 19.4H3L12 3.6Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M12 9v4.6" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><circle cx="12" cy="16.8" r="1.05" fill="currentColor"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+</svg>
+
+<div class="app">
+  <header class="topbar">
+    <div class="brand">
+      <span class="mark"><svg><use href="#i-shield"/></svg></span>
+      <span class="brand-txt"><b>HIDE·SU</b><em>一键隐身控制台</em></span>
+    </div>
+    <div class="top-actions">
+      <span class="live"><i></i><span id="topState">已接管</span></span>
+      <div class="seg" id="seg" role="group" aria-label="主题切换">
+        <button class="s on" data-th="aurora" title="霓虹暗夜">A</button>
+        <button class="s" data-th="frost" title="极简晨雾">B</button>
+        <button class="s" data-th="matrix" title="终端矩阵">C</button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <!-- ============ 首页 ============ -->
+    <div class="view" data-view="home">
+      <section class="card hero">
+        <div class="hero-glow"></div>
+        <div class="hero-main">
+          <div class="ring-wrap">
+            <svg class="ring" viewBox="0 0 200 200">
+              <circle class="ring-bg" cx="100" cy="100" r="86"></circle>
+              <circle class="ring-fg" id="ringFg" cx="100" cy="100" r="86"
+                      stroke-dasharray="540.4" stroke-dashoffset="140"></circle>
+            </svg>
+            <div class="ring-txt">
+              <span class="score" id="score">0</span>
+              <em>隐藏评分</em>
+            </div>
+          </div>
+          <div class="hero-copy">
+            <h1 id="heroTitle">全栈隐形已就绪</h1>
+            <p id="heroSub">5 层隐身栈 + 56 项检测探针（含 SELinux/SUSFS 面），目标进程不可见</p>
+            <div class="chips" id="chips"></div>
+          </div>
+        </div>
+        <div class="hero-actions">
+          <button class="btn primary" id="btnApply"><svg><use href="#i-bolt"/></svg>一键隐藏</button>
+          <button class="btn ghost" id="btnCheck"><svg><use href="#i-scan"/></svg>立即自检</button>
+          <button class="btn ghost danger" id="btnRevert">还原</button>
+        </div>
+      </section>
+
+      <section class="section">
+        <div class="sec-head"><h2>安装阶段</h2><span class="hint" id="stageHint">—</span></div>
+        <div class="card pad stage-card">
+          <div class="stage-track" id="stageTrack"></div>
+          <div class="stage-flags" id="stageFlags"></div>
+          <div class="stage-meta" id="stageMeta"></div>
+        </div>
+      </section>
+
+      <section class="section">
+        <div class="sec-head"><h2>隐身层</h2><span class="hint" id="layerHint">5 / 5 在线</span></div>
+        <div class="list" id="layerList"></div>
+      </section>
+
+      <section class="section">
+        <div class="sec-head"><h2>依赖模块</h2><button class="mini" id="btnDepsAll">全部安装</button></div>
+        <div class="list" id="depList"></div>
+        <div class="dep-progress" data-dep-prog hidden>
+          <div class="dep-progress-head"><span class="dep-prog-txt">—</span><span class="dep-prog-pct">0%</span></div>
+          <div class="dep-progress-track"><i class="dep-prog-bar" style="width:0%"></i></div>
+        </div>
+      </section>
+
+      <section class="section">
+        <div class="sec-head"><h2>运行日志</h2><span class="hint mono">/data/adb/hidesu/logs</span></div>
+        <pre class="term" id="term"></pre>
+      </section>
+    </div>
+
+    <!-- ============ 依赖 ============ -->
+    <div class="view" data-view="deps" hidden>
+      <section class="card pad">
+        <h2 class="big">依赖编排</h2>
+        <p class="muted">模块启动后自动下载并刷入；已安装项自动跳过，校验采用 sha256 固定值。</p>
+        <div class="stat-row" id="depStats"></div>
+      </section>
+      <section class="section">
+        <div class="list" id="depList2"></div>
+        <div class="dep-progress" data-dep-prog hidden>
+          <div class="dep-progress-head"><span class="dep-prog-txt">—</span><span class="dep-prog-pct">0%</span></div>
+          <div class="dep-progress-track"><i class="dep-prog-bar" style="width:0%"></i></div>
+        </div>
+      </section>
+      <section class="section">
+        <div class="sec-head"><h2>下载源</h2><span class="hint">按序回退</span></div>
+        <div class="chips" id="mirrorChips"></div>
+      </section>
+    </div>
+
+    <!-- ============ 检测 ============ -->
+    <div class="view" data-view="checks" hidden>
+      <section class="card pad">
+        <div class="scoreline">
+          <div><h2 class="big">春秋检测探针</h2><p class="muted" id="checkCaveat">—</p></div>
+          <div class="score-mini"><b id="scoreMini">0</b><em>分</em></div>
+        </div>
+        <div class="filters" id="filters">
+          <button class="f on" data-f="all">全部</button>
+          <button class="f" data-f="bad">异常</button>
+          <button class="f" data-f="warn">警告</button>
+          <button class="f" data-f="pass">通过</button>
+        </div>
+      </section>
+      <section class="section"><div class="list" id="checkList"></div></section>
+    </div>
+
+    <!-- ============ 日志 ============ -->
+    <div class="view" data-view="log" hidden>
+      <section class="card pad">
+        <h2 class="big">运行日志</h2>
+        <p class="muted">实时读取 /data/adb/hidesu/logs/hidesu.log</p>
+      </section>
+      <section class="section"><pre class="term tall" id="term2"></pre></section>
+    </div>
+  </main>
+
+  <div class="dock-fade"></div>
+  <nav class="tabbar">
+    <button class="tab on" data-tab="home"><svg><use href="#i-shield"/></svg><span>首页</span></button>
+    <button class="tab" data-tab="deps"><svg><use href="#i-box"/></svg><span>依赖</span></button>
+    <button class="tab" data-tab="checks"><svg><use href="#i-scan"/></svg><span>检测</span></button>
+    <button class="tab" data-tab="log"><svg><use href="#i-cog"/></svg><span>日志</span></button>
+  </nav>
+
+  <div class="toast" id="toast"></div>
+</div>
+<script src="app.js"></script>
+</body>
+</html>

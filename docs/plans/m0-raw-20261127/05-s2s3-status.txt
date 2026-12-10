@@ -1,0 +1,28 @@
+===ts-status===
+/system/bin/sh: /hidesu: inaccessible or not found
+
+===hma-status===
+/system/bin/sh: /hidesu: inaccessible or not found
+
+===teesimfeed-status===
+/system/bin/sh: /teesimfeed: inaccessible or not found
+
+===hide_my_applist===
+drwx------  3 system       system            3452 2026-11-27 14:41 hide_my_applist_nfyyfmewzbmaotym
+/data/misc/hide_my_applist_nfyyfmewzbmaotym:
+total 545
+drwx------  3 system system   3452 2026-11-27 14:41 .
+drwxrwx--t 71 system misc     3452 2026-11-27 14:21 ..
+-rw-------  1 system system    483 2026-11-27 14:22 config.json
+-rw-------  1 root   root      450 2026-11-27 14:22 config.json.hidesu-bak
+drwx------  2 system system   3452 2026-11-27 14:22 log
+-r--------  1 system system 517717 2026-11-27 14:22 maps_module_thread.txt
+-rw-------  1 system system  14910 2026-11-27 14:22 preset_cache_v2.json
+-rw-------  1 system system     33 2026-11-27 14:22 status.json
+
+/data/misc/hide_my_applist_nfyyfmewzbmaotym/log:
+total 14
+drwx------ 2 system system 3452 2026-11-27 14:22 .
+drwx------ 3 system system 3452 2026-11-27 14:41 ..
+-rw------- 1 system system  972 2026-11-27 14:22 old.log
+-rw------- 1 system system 1094 2026-11-27 14:22 runtime.log

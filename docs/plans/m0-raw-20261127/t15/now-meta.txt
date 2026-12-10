@@ -1,0 +1,2 @@
+-rw------- 1 system system 480353 2026-11-27 18:04 /data/misc/hide_my_applist_nfyyfmewzbmaotym/config.json
+15832031cf7c8828ce519bee1e93edcdd3f7a7073308cb6d85f1c06e065ee555  /data/misc/hide_my_applist_nfyyfmewzbmaotym/config.json

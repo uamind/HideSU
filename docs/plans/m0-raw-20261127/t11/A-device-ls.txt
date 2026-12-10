@@ -1,0 +1,27 @@
+===hidesu-root===
+total 35
+drwxr-xr-x  9 root root 3452 2026-11-27 14:41 .
+drwx------ 13 root root 3452 2026-11-27 14:28 ..
+drwxrwxrwx  2 root root 3452 2026-11-27 14:41 backup
+-rw-r--r--  1 root root 2173 2026-11-27 14:41 bootconfig.spoof
+drwxrwxrwx  2 root root 3452 2026-11-27 14:22 cache
+-rw-r--r--  1 root root 2666 2026-11-27 14:15 config.conf
+drwxrwxrwx  2 root root 3452 2026-11-27 14:22 logs
+drwxrwxrwx  2 root root 3452 2026-11-27 14:41 state
+drwxr-xr-x  2 root root 3452 2026-11-27 14:15 targets
+drwxrwxrwx  2 root root 3452 2026-11-27 14:22 templates
+drwxr-xr-x  2 root root 3452 2026-11-27 14:15 {state,logs,cache,backup,templates,lib,config}
+===literal-dir===
+total 6
+drwxr-xr-x 2 root root 3452 2026-11-27 14:15 .
+drwxr-xr-x 9 root root 3452 2026-11-27 14:41 ..
+===config-lib===
+ls: /data/adb/hidesu/config: No such file or directory
+ls: /data/adb/hidesu/lib: No such file or directory
+===bracetest===
+total 15
+drwxrwxrwx 5 root  root  3452 2026-11-27 15:29 .
+drwxrwx--x 4 shell shell 3452 2026-11-27 15:29 ..
+drwxrwxrwx 2 root  root  3452 2026-11-27 15:29 a
+drwxrwxrwx 2 root  root  3452 2026-11-27 15:29 b
+drwxrwxrwx 2 root  root  3452 2026-11-27 15:29 c

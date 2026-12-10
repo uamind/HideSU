@@ -1,0 +1,8 @@
+===B2c-apply-after-reset===
+config 为骨架原文，等待 HMA app 首次配置落盘（≤90s，间隔 2s）...
+  ! 首写等待超时：按骨架继续注入（persist 复查把关；被覆写可 --force 受控重放）
+  注入 org.frknkrc44.hma_oss
+  注入 xzr.hkf
+提示：杀掉检测器进程再重开即生效，无需重启
+完成：本次注入 2 条，黑名单现有 2 条
+rc=0

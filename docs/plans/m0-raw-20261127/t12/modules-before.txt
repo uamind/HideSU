@@ -1,0 +1,15 @@
+hidesu_oneshot
+hma_oss_zygisk
+hybrid_mount
+pathmask
+playintegrityfix
+teesim
+tricky_store
+zygisk-assistant
+zygisksu
+---state---
+KMI=android15-6.6
+ZYGISK_GATE=open
+FAILED_AT=
+FAILED_REASON=
+REBOOT_COUNT=2

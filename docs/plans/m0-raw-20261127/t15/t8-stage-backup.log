@@ -1,0 +1,21 @@
+==============================================================
+ HideSU v3.0.1 清机回归  DEV=7b9107fd  ZIP=dist/HideSU-3.0.1-rc.zip  DRY=0  FROM=backup
+ 备份/证据根目录：.backup/regression/20261130-093559
+==============================================================
+[09:35:59] [ok] adb_enabled 写路径自检零匹配（settings get 只读探针除外）
+[09:35:59] === 前置检查 ===
+[09:35:59] [ok] 设备在线且已开机
+[09:35:59] [ok] ADB 只读探针：adb_enabled=1（取证通道固有前提，全程只读）
+[09:35:59] === 阶段 1/5 备份 -> .backup/regression/20261130-093559 ===
+[09:35:59] [动作] 拉取真 keybox / 白名单生效文件 / target.txt / HMA config / pif 自定义（若有）/ t11 回滚物
+    pull /data/adb/hidesu/config/keybox.xml -> .backup/regression/20261130-093559/hidesu-config-keybox.xml
+    pull /data/adb/hidesu/config/keybox_whitelist -> .backup/regression/20261130-093559/keybox_whitelist
+    pull /data/adb/tricky_store/target.txt -> .backup/regression/20261130-093559/target.txt
+    pull /data/adb/tricky_store/keybox.xml -> .backup/regression/20261130-093559/tricky-keybox.xml
+    pull /data/local/tmp/hs-v301/pre-snap/tricky_keybox.xml.pre -> .backup/regression/20261130-093559/pre-snap-tricky_keybox.xml.pre
+    pull /data/misc/hide_my_applist_nfyyfmewzbmaotym/config.json -> .backup/regression/20261130-093559/hma-config-hide_my_applist_nfyyfmewzbmaotym.json
+    无 /data/adb/pif.json 自定义（走默认指纹）
+    无模块内 pif.json
+[09:36:00] [动作] 设备状态快照（modules/state/tee_status）
+[09:36:00] [ok] 备份完成：.backup/regression/20261130-093559
+[09:36:00] === 全部阶段完成（DRY=0）===

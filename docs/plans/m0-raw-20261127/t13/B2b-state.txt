@@ -1,0 +1,3 @@
+---
+appList":["xzr.hkf","org.frknkrc44.hma_oss"
+appList":[
