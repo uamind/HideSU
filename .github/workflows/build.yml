@@ -1,0 +1,174 @@
+name: build
+
+on:
+  push:
+    branches: [master]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: 脚本检查（bash -n + busybox ash 兼容）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装 busybox（ash 语义验证用）
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq busybox
+
+      - name: 收集脚本清单
+        run: |
+          set -euo pipefail
+          git ls-files -z -- build.sh module tools \
+            | xargs -0 grep -lIE '^#!.*sh' \
+            | sort > /tmp/scripts.txt || true
+          if [ ! -s /tmp/scripts.txt ]; then
+            echo "::error::没找到任何 shell 脚本，清单收集逻辑失效"
+            exit 1
+          fi
+          echo "共 $(wc -l < /tmp/scripts.txt) 个脚本："
+          sed 's/^/  /' /tmp/scripts.txt
+
+      - name: bash -n 全脚本语法检查
+        run: |
+          set -uo pipefail
+          fail=0
+          while IFS= read -r f; do
+            if ! bash -n "$f"; then
+              echo "::error file=$f::bash -n 语法检查失败"
+              fail=1
+            fi
+          done < /tmp/scripts.txt
+          [ "$fail" -eq 0 ] && echo "OK：全部脚本通过 bash -n"
+          exit "$fail"
+
+      - name: busybox ash 兼容回归（花括号展开 / mkdir / adb_enabled）
+        run: bash tools/verify_ash_compat.sh
+
+  build:
+    name: 打包与校验
+    needs: lint
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 读取版本号
+        id: ver
+        run: |
+          set -euo pipefail
+          V=$(sed -n 's/^version=//p' module/module.prop | head -1 | sed 's/^v//')
+          [ -n "$V" ] || { echo "::error::module.prop 里读不到 version="; exit 1; }
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "zip=dist/HideSU-$V.zip" >> "$GITHUB_OUTPUT"
+          echo "版本：v$V"
+
+      - name: 校验 tag 与 module.prop 版本一致
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          set -euo pipefail
+          V="${{ steps.ver.outputs.version }}"
+          T="${{ github.ref_name }}"
+          if [ "v$V" != "$T" ]; then
+            echo "::error::tag $T 与 module.prop 的 v$V 不一致"
+            exit 1
+          fi
+
+      - name: 打包
+        run: ./build.sh
+
+      - name: 校验包结构
+        run: |
+          set -uo pipefail
+          ZIP="${{ steps.ver.outputs.zip }}"
+          [ -f "$ZIP" ] || { echo "::error::打包没产出 $ZIP"; exit 1; }
+          listing=$(unzip -Z1 "$ZIP")
+          fail=0
+
+          required="module.prop customize.sh service.sh post-fs-data.sh uninstall.sh action.sh
+          META-INF/com/google/android/update-binary
+          bin/hidesu bin/lib.sh bin/depfetch bin/selfcheck.sh bin/hmafeed bin/tsfeed
+          bin/piffeed bin/teesimfeed bin/fgprio bin/selharden
+          config/default.conf deps/catalog.tsv
+          webroot/index.html webroot/app.js webroot/style.css"
+          for e in $required; do
+            if ! grep -qxF "$e" <<< "$listing"; then
+              echo "::error::$ZIP 缺 $e"
+              fail=1
+            fi
+          done
+
+          if grep -qE '(^|/)\.DS_Store$|\.bak$|^__MACOSX/' <<< "$listing"; then
+            echo "::error::包内混入垃圾文件"
+            fail=1
+          fi
+
+          while read -r mode name; do
+            case "$mode" in
+              -rwx*) ;;
+              *) echo "::error::$name 在包里没有可执行位（$mode）"; fail=1 ;;
+            esac
+          done < <(unzip -Z "$ZIP" | awk '$1 ~ /^-/ && ($NF ~ /\.sh$/ || $NF ~ /\/update-binary$/ || $NF ~ /^bin\//) {print $1, $NF}')
+
+          echo "条目数：$(grep -vc '/$' <<< "$listing" || true)，大小：$(du -h "$ZIP" | cut -f1)"
+          [ "$fail" -eq 0 ] && echo "OK：包结构校验通过"
+          exit "$fail"
+
+      - name: 生成 SHA256
+        run: |
+          set -euo pipefail
+          ZIP="${{ steps.ver.outputs.zip }}"
+          sha256sum "$ZIP" | sed 's#dist/##' > dist/SHA256SUMS.txt
+          cat dist/SHA256SUMS.txt
+          {
+            echo "### HideSU v${{ steps.ver.outputs.version }}"
+            echo
+            echo "    $(cat dist/SHA256SUMS.txt)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hidesu-${{ steps.ver.outputs.version }}
+          path: |
+            ${{ steps.ver.outputs.zip }}
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: 发布到 GitHub Releases（仅 tag）
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="$GITHUB_REF_NAME"
+          ZIP="${{ steps.ver.outputs.zip }}"
+          NOTES="docs/RELEASE-$TAG.md"
+
+          if [ -f "$NOTES" ]; then
+            TITLE=$(sed -n '1s/^# *//p' "$NOTES")
+            [ -n "$TITLE" ] || TITLE="HideSU $TAG"
+            NOTES_ARG=(--notes-file "$NOTES")
+          else
+            TITLE="HideSU $TAG"
+            NOTES_ARG=(--generate-notes)
+          fi
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release 已存在，改为覆盖附件与说明"
+            gh release upload "$TAG" "$ZIP" dist/SHA256SUMS.txt --clobber
+            gh release edit "$TAG" --title "$TITLE" "${NOTES_ARG[@]}"
+          else
+            gh release create "$TAG" --verify-tag --title "$TITLE" "${NOTES_ARG[@]}" \
+              "$ZIP" dist/SHA256SUMS.txt
+          fi
+          gh release view "$TAG" --json url,tagName,assets --jq '{url,tagName,assets:[.assets[].name]}'

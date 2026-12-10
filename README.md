@@ -4,6 +4,7 @@
 ![Platform](https://img.shields.io/badge/Platform-Android%2012%2B-3ddc84.svg)
 ![Root](https://img.shields.io/badge/Root-KernelSU%20%7C%20Magisk-ff6900.svg)
 ![Version](https://img.shields.io/badge/Version-v3.0.2-blue.svg)
+![build](https://github.com/uamind/HideSU/actions/workflows/build.yml/badge.svg)
 
 一键接管 root 隐藏全栈：**SUSFS 路径遮蔽 + 挂载隔离 + 属性清洗 + 应用可见性 + 完整性伪装**，
 自带依赖自动投递与 62 项「春秋检测」同构自检（其中 8 项固有项单列不计分），附三主题 WebUI 控制台。
@@ -40,6 +41,18 @@ WebUI：管理器 → 模块 → HideSU → 打开（无需额外装 App）。
 
 打包脚本只做三件事：清理 `.DS_Store`、按模块规范修正权限（目录 755 / 脚本 755 / 资源 644）、`zip -rX` 打包。
 不联网、不下载依赖——依赖在设备侧由 `depfetch` 按 `deps/catalog.tsv` 投递。
+
+### CI（GitHub Actions）
+
+`.github/workflows/build.yml` 每次 push / PR 跑两关，**打 tag 时自动发 Release**：
+
+| 阶段 | 内容 |
+|---|---|
+| lint | 收集 `build.sh` / `module/` / `tools/` 下所有带 sh shebang 的脚本 → 逐个 `bash -n`；再用 busybox ash 跑 `tools/verify_ash_compat.sh`（花括号展开 / 建目录 / `adb_enabled` 零引用） |
+| build | `./build.sh` 打包 → 校验包结构（必备条目齐全、无 `.DS_Store`/`.bak` 混入、脚本与 `update-binary` 带可执行位）→ `sha256sum` → 上传 artifact |
+| release | 仅 `v*` tag：先校验 tag 与 `module.prop` 版本一致，再以 `docs/RELEASE-<tag>.md` 作为说明创建 Release 并附 zip + `SHA256SUMS.txt` |
+
+所以发版就是在 `module/module.prop` 改好版本、写好 `docs/RELEASE-v<版本>.md`，然后 `git tag -a v<版本> && git push origin v<版本>`。
 
 ## 它做了什么
 
