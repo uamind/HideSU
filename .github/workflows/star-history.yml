@@ -1,0 +1,40 @@
+name: star-history
+
+# star 趋势图自绘自更新：每天跑一次，有变化才提交。
+# 不用 star-history.com 这类服务——它的 API 会对仓库/令牌限流（本项目实测直接 403），
+# README 里宁可挂一张自己产出的、不会 403 的图。
+
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: 检查 python3
+        run: python3 -V
+
+      - name: 生成 star 趋势 SVG（亮色 + 暗色）
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 tools/star-history/gen_svg.py "${{ github.repository }}" assets
+
+      - name: 有变化才提交
+        run: |
+          set -euo pipefail
+          if [ -z "$(git status --porcelain -- assets/)" ]; then
+            echo "趋势图无变化，跳过提交"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add assets
+          git commit -m "chore(star-history): 刷新 star 趋势图"
+          git push
