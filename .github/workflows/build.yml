@@ -19,7 +19,7 @@ jobs:
     name: 脚本检查（bash -n + busybox ash 兼容）
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: 安装 busybox（ash 语义验证用）
         run: sudo apt-get update -qq && sudo apt-get install -y -qq busybox
@@ -60,7 +60,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: 读取版本号
         id: ver
